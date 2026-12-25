@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Обращения к Win32 и DWM -->
+  <PropertyGroup>
+    <TargetFramework>$(WindowsTfm)</TargetFramework>
+    <SupportedOSPlatformVersion>$(MinWindows)</SupportedOSPlatformVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\LiquidShell.Core\LiquidShell.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="LiquidShell.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="LiquidShell.Core.Localization.Lang" Static="true" />
+    <Using Include="LiquidShell.Core.Localization" />
+  </ItemGroup>
+</Project>

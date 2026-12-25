@@ -1,0 +1,5 @@
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.hlsl linguist-language=HLSL
+*.hlsli linguist-language=HLSL

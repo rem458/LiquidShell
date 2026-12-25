@@ -1,0 +1,23 @@
+# Сборка
+bin/
+obj/
+/out/
+TestResults/
+*.binlog
+
+# Готовые программы: на GitHub они лежат в разделе Releases, а не среди исходников
+/release/
+/release-*/
+*.exe
+*.zip
+
+# Личные настройки редакторов
+.vs/
+.vscode/
+.idea/
+.claude/
+*.user
+*.suo
+
+Thumbs.db
+desktop.ini

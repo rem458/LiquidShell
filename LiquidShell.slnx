@@ -1,0 +1,15 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/LiquidShell.App/LiquidShell.App.csproj" />
+    <Project Path="src/LiquidShell.Core/LiquidShell.Core.csproj" />
+    <Project Path="src/LiquidShell.Native/LiquidShell.Native.csproj" />
+    <Project Path="src/LiquidShell.Rendering/LiquidShell.Rendering.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/LiquidShell.Tests/LiquidShell.Tests.csproj" />
+    <Project Path="tests/TestWindow/TestWindow.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/ShaderCompiler/ShaderCompiler.csproj" />
+  </Folder>
+</Solution>

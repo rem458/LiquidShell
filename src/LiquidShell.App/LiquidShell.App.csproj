@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>$(WindowsTfm)</TargetFramework>
+    <SupportedOSPlatformVersion>$(MinWindows)</SupportedOSPlatformVersion>
+    <AssemblyName>LiquidShell</AssemblyName>
+    <RootNamespace>LiquidShell.App</RootNamespace>
+    <UseWPF>true</UseWPF>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version>2.2.0</Version>
+    <Authors>rem458, Claude</Authors>
+    <Company>rem458</Company>
+    <Copyright>© 2026 rem458. Лицензия MIT</Copyright>
+    <!-- «владелец/проект» на GitHub, откуда брать обновления. Сборка на GitHub подставляет его сама, пустой — обновлений нет -->
+    <GitHubRepository Condition="'$(GitHubRepository)' == ''"></GitHubRepository>
+    <ApplicationIcon>LiquidShell.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <!-- Выпуск: один автономный файл, .NET на компьютере не требуется -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <DebugType>embedded</DebugType>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(_IsPublishing)' == 'true'">
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <!-- Сжатые библиотеки целиком распаковывались бы в память: это лишние 200 МБ всё время работы -->
+    <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
+    <SatelliteResourceLanguages>ru</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\author.png" />
+    <Resource Include="Assets\claude.png" />
+    <Resource Include="LiquidShell.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\LiquidShell.Core\LiquidShell.Core.csproj" />
+    <ProjectReference Include="..\LiquidShell.Native\LiquidShell.Native.csproj" />
+    <ProjectReference Include="..\LiquidShell.Rendering\LiquidShell.Rendering.csproj" />
+    <InternalsVisibleTo Include="LiquidShell.Tests" />
+    <AssemblyMetadata Include="Repository" Value="$(GitHubRepository)" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="LiquidShell.Core.Localization.Lang" Static="true" />
+    <Using Include="LiquidShell.Core.Localization" />
+  </ItemGroup>
+</Project>

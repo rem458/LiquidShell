@@ -1,0 +1,51 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Захват экрана, шейдеры и вывод через DirectComposition -->
+  <PropertyGroup>
+    <TargetFramework>$(WindowsTfm)</TargetFramework>
+    <SupportedOSPlatformVersion>$(MinWindows)</SupportedOSPlatformVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Vortice.Direct3D11" Version="$(VorticeVersion)" />
+    <PackageReference Include="Vortice.Direct2D1" Version="$(VorticeVersion)" />
+    <PackageReference Include="Vortice.DirectComposition" Version="$(VorticeVersion)" />
+    <ProjectReference Include="..\LiquidShell.Core\LiquidShell.Core.csproj" />
+    <ProjectReference Include="..\LiquidShell.Native\LiquidShell.Native.csproj" />
+    <ProjectReference Include="..\..\tools\ShaderCompiler\ShaderCompiler.csproj"
+                      ReferenceOutputAssembly="false" OutputItemType="ShaderCompilerTool" Private="false"
+                      SkipGetTargetFrameworkProperties="true"
+                      GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishSingleFile" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ShaderSource Include="Shaders\*.hlsl;Shaders\*.hlsli" />
+    <None Include="@(ShaderSource)" />
+    <ShaderEntry Include="FullscreenVS" File="Blur.hlsl" Profile="vs_5_0" />
+    <ShaderEntry Include="CropPS" File="Blur.hlsl" Profile="ps_5_0" />
+    <ShaderEntry Include="LayerPS" File="Blur.hlsl" Profile="ps_5_0" />
+    <ShaderEntry Include="ChangedPS" File="Blur.hlsl" Profile="ps_5_0" />
+    <ShaderEntry Include="DownsamplePS" File="Blur.hlsl" Profile="ps_5_0" />
+    <ShaderEntry Include="GaussianPS" File="Blur.hlsl" Profile="ps_5_0" />
+    <ShaderEntry Include="GeniePS" File="Genie.hlsl" Profile="ps_5_0" />
+    <ShaderEntry Include="GlassPS" File="Glass.hlsl" Profile="ps_5_0" />
+  </ItemGroup>
+
+  <!-- Папка obj известна только во время сборки, поэтому путь вычисляется в отдельной цели -->
+  <Target Name="SetShaderOutput">
+    <PropertyGroup>
+      <ShaderOutput>$(IntermediateOutputPath)shaders</ShaderOutput>
+    </PropertyGroup>
+  </Target>
+
+  <Target Name="CompileShaders" DependsOnTargets="ResolveProjectReferences;SetShaderOutput"
+          Inputs="@(ShaderSource);@(ShaderCompilerTool);$(MSBuildProjectFullPath)"
+          Outputs="@(ShaderEntry->'$(ShaderOutput)\%(Identity).cso')">
+    <Exec Command="dotnet &quot;@(ShaderCompilerTool)&quot; &quot;$(MSBuildProjectDirectory)\$(ShaderOutput)&quot; @(ShaderEntry->'&quot;$(MSBuildProjectDirectory)\Shaders\%(File):%(Identity):%(Profile)&quot;', ' ')" />
+  </Target>
+
+  <Target Name="EmbedShaders" DependsOnTargets="CompileShaders" BeforeTargets="AssignTargetPaths">
+    <ItemGroup>
+      <EmbeddedResource Include="$(ShaderOutput)\%(ShaderEntry.Identity).cso" LogicalName="%(ShaderEntry.Identity).cso" WithCulture="false" />
+    </ItemGroup>
+  </Target>
+</Project>

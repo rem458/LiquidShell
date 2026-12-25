@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Модели и логика без обращений к Windows: всё это проверяется обычными тестами -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Include="LiquidShell.Core.Localization.Lang" Static="true" />
+    <Using Include="LiquidShell.Core.Localization" />
+    <InternalsVisibleTo Include="LiquidShell.Tests" />
+    <EmbeddedResource Include="Localization\en.txt" LogicalName="en.txt" />
+  </ItemGroup>
+</Project>
