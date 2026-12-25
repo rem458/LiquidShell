@@ -26,6 +26,7 @@ public sealed class WindowScene : IDisposable
     private readonly AutoResetEvent _frameArrived;
     private readonly Predicate<nint> _skip;
     private readonly Func<Backdrop> _wallpaper;
+    private readonly TimeSpan? _interval;
     private readonly WindowStack _stack = new();
     private readonly RenderTexture _scene;
     private readonly ID3D11VertexShader _fullscreen;
@@ -47,10 +48,11 @@ public sealed class WindowScene : IDisposable
     /// <param name="frameArrived">Событие, которое включается с приходом кадра.</param>
     /// <param name="skip">Окна, которых в фоне быть не должно: сами панели.</param>
     /// <param name="wallpaper">Замена рабочему столу, если Windows не даёт его снять.</param>
+    /// <param name="interval">Обновлять окна не чаще; null — с частотой монитора.</param>
     public WindowScene(
-        GraphicsDevice graphics, NativeRect screen, AutoResetEvent frameArrived, Predicate<nint> skip, Func<Backdrop> wallpaper)
+        GraphicsDevice graphics, NativeRect screen, AutoResetEvent frameArrived, Predicate<nint> skip, Func<Backdrop> wallpaper, TimeSpan? interval = null)
     {
-        (_graphics, _screen, _frameArrived, _skip, _wallpaper) = (graphics, screen, frameArrived, skip, wallpaper);
+        (_graphics, _screen, _frameArrived, _skip, _wallpaper, _interval) = (graphics, screen, frameArrived, skip, wallpaper, interval);
         var device = graphics.Device;
         _scene = new RenderTexture(device, (uint)screen.Width, (uint)screen.Height);
         _fullscreen = device.CreateVertexShader(GraphicsDevice.LoadShader("FullscreenVS"));
@@ -146,7 +148,7 @@ public sealed class WindowScene : IDisposable
             {
                 known.Capture.Bounds = frame;
             }
-            else if (LiveCapture.OfWindow(_graphics, window, frame, _frameArrived) is { } capture)
+            else if (LiveCapture.OfWindow(_graphics, window, frame, _frameArrived, _interval) is { } capture)
             {
                 _layers[window] = new Layer(capture, _clock.Elapsed);
             }

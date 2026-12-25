@@ -61,7 +61,7 @@ public sealed partial class ShellTests
         stage.Snapshot($"{mode}-поиск-файлов", shell.TopBar, shell.Dock, shell.Search);
         shell.Search.Open();
         shell.Search.Type("таймер 1 ч 30 мин");
-        Assert.Equal("Таймер на 1 ч 30 мин", shell.Search.Titles[0]);
+        Assert.Equal(Lang.IsRussian ? "Таймер на 1 ч 30 мин" : "Timer for 1 h 30 min", shell.Search.Titles[0]);
         shell.Search.Close();
 
         var shot = Text("Проверка снимка\nCall me at 555-0134", 740, 420);
@@ -81,7 +81,7 @@ public sealed partial class ShellTests
         Drag(editor, "снимок", (-350, -122), (20, -76));
         Assert.Equal(3, editor.Marks);
         stage.Snapshot($"{mode}-разметка", shell.TopBar, shell.Dock, editor);
-        Assert.True(editor.PointOf("отменить")!.Value.X + 20 < editor.PointOf("Скопировать текст")!.Value.X - 60);
+        Assert.True(editor.PointOf("отменить")!.Value.X + 20 < editor.PointOf(Lang.Tr("Скопировать текст"))!.Value.X - 60);
         Click(editor, "отменить");
         Assert.Equal(2, editor.Marks);
         Click(editor, "закрыть");

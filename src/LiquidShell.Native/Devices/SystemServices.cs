@@ -101,7 +101,8 @@ public static class MediaService
 }
 
 /// <summary>Заряд аккумулятора.</summary>
-public sealed record BatteryState(int Percent, bool IsCharging);
+/// <param name="IsSaving">В Windows включена экономия заряда.</param>
+public sealed record BatteryState(int Percent, bool IsCharging, bool IsSaving = false);
 
 /// <summary>Питание компьютера.</summary>
 public static partial class PowerService
@@ -112,7 +113,7 @@ public static partial class PowerService
         const byte noBattery = 128;
         const byte unknown = 255;
         return GetSystemPowerStatus(out var status) && status.Flag < noBattery && status.Percent != unknown
-            ? new BatteryState(status.Percent, status.PluggedIn == 1)
+            ? new BatteryState(status.Percent, status.PluggedIn == 1, status.Saver == 1)
             : null;
     }
 

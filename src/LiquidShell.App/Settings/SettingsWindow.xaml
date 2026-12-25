@@ -27,7 +27,7 @@
                     <Button Style="{StaticResource Light}" Background="#FEBC2E" Content="&#xE921;" Click="OnMinimizeClick" ToolTip="{s:Tr Свернуть}" />
                     <Button Style="{StaticResource Light}" Background="#28C840" Content="&#xE710;" Click="OnZoomClick" ToolTip="{s:Tr Развернуть}" />
                 </StackPanel>
-                <StackPanel x:Name="Sections" Margin="10,0" />
+                <s:SlidePanel x:Name="Sections" Orientation="Vertical" Mark="Accent" MarkRadius="7" Margin="10,0" />
             </DockPanel>
         </Border>
 

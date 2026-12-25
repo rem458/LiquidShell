@@ -27,10 +27,13 @@ internal sealed record Theme(
     };
 
     /// <summary>Та же тема с оттенком обоев: выделение берёт их тон, стекло — едва заметный намёк на него.</summary>
-    public Theme Tinted(Hsl color)
+    /// <param name="depth">Насколько сильно окрашено стекло: 0 — намёк, 1 — явно.</param>
+    public Theme Tinted(Hsl color, float depth = 0f)
     {
         var (red, green, blue) = WallpaperColor.Accent(color).ToRgb();
-        var glass = new Hsl(color.Hue, Math.Min(color.Saturation, IsDark ? 0.1f : 0.35f), IsDark ? 0.12f : 0.955f).ToRgb();
+        var glass = new Hsl(
+            color.Hue, Math.Min(color.Saturation * (1f + depth), float.Lerp(IsDark ? 0.1f : 0.35f, IsDark ? 0.5f : 0.8f, depth)),
+            float.Lerp(IsDark ? 0.12f : 0.955f, IsDark ? 0.17f : 0.88f, depth)).ToRgb();
         return this with { Accent = new Color4(red, green, blue, 1f), Glass = new Vector3(glass.Red, glass.Green, glass.Blue) };
     }
 
@@ -110,4 +113,5 @@ internal static class Glyphs
     public const string Stop = "\uE71A";
     public const string Stopwatch = "\uE121";
     public const string Warning = "\uE7BA";
+    public const string Command = "\uE945";
 }

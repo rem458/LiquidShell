@@ -386,6 +386,9 @@ public static unsafe partial class Win32
     [LibraryImport("user32.dll")]
     public static partial int GetSystemMetrics(int index);
 
+    [LibraryImport("gdi32.dll")]
+    public static partial nint GetStockObject(int index);
+
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool IsIconic(nint window);

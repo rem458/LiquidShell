@@ -2,7 +2,6 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 using LiquidShell.App.Settings;
 using LiquidShell.App.Shell;
 using LiquidShell.Core.Settings;
@@ -81,7 +80,7 @@ public sealed partial class SetupWindow : Window
             ShowInstalled();
         }
 
-        Reveal();
+        Motion.Enter(Body);
     }
 
     private void ShowWelcome()
@@ -226,7 +225,7 @@ public sealed partial class SetupWindow : Window
         track.SetResourceReference(Border.BackgroundProperty, "Control");
         Body.Children.Add(track);
         (First.Visibility, Second.Visibility) = (Visibility.Hidden, Visibility.Hidden);
-        Reveal();
+        Motion.Enter(Body);
         try
         {
             await Task.Run(() => work(done => Dispatcher.BeginInvoke(() => bar.Width = track.ActualWidth * done)));
@@ -246,7 +245,7 @@ public sealed partial class SetupWindow : Window
             _busy = false;
         }
 
-        Reveal();
+        Motion.Enter(Body);
     }
 
     // --- Части страницы --------------------------------------------------------------
@@ -328,22 +327,6 @@ public sealed partial class SetupWindow : Window
     {
         (First.Content, _first, First.Visibility) = (first, firstClick, Visibility.Visible);
         (Second.Content, _second, Second.Visibility) = (second, secondClick, second is null ? Visibility.Hidden : Visibility.Visible);
-    }
-
-    /// <summary>Новая страница мягко выезжает снизу.</summary>
-    private void Reveal()
-    {
-        if (!IsLoaded || !SystemParameters.ClientAreaAnimation)
-        {
-            return;
-        }
-
-        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-        var length = TimeSpan.FromMilliseconds(260);
-        var shift = new TranslateTransform();
-        Body.RenderTransform = shift;
-        Body.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, length) { EasingFunction = ease });
-        shift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(14, 0, length) { EasingFunction = ease });
     }
 
     // --- Выбор ------------------------------------------------------------------------

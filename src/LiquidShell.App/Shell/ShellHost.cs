@@ -35,6 +35,11 @@ internal sealed unsafe class ShellHost : IDisposable
     private WindowScene? _scene;
     private StillBackdrop? _still;
     private Hsl? _tint;
+    private TimeSpan _sceneTime;
+
+    /// <summary>Как часто обновлять живое стекло без зарядки.</summary>
+    private static readonly TimeSpan SlowGlass = TimeSpan.FromMilliseconds(100);
+
     /// <summary>Сколько ждать поток при выходе, мс.</summary>
     private const int StopTimeout = 5000;
 
@@ -82,6 +87,12 @@ internal sealed unsafe class ShellHost : IDisposable
     /// </summary>
     public bool IsResponsive => Environment.TickCount64 - Volatile.Read(ref _beat) < 700;
 
+    /// <summary>Насколько беречь заряд.</summary>
+    public PowerEconomy Economy { get; private set; }
+
+    /// <summary>Видеокарта: нужна сообщению о проблеме.</summary>
+    public string AdapterName { get; private set; } = "";
+
     /// <summary>Нарисовано кадров с начала работы.</summary>
     public long FramesRendered { get; private set; }
 
@@ -117,6 +128,7 @@ internal sealed unsafe class ShellHost : IDisposable
     {
         ReadDisplay();
         Graphics = new GraphicsDevice();
+        AdapterName = Graphics.AdapterName;
         Canvas = new Canvas(Graphics);
     }
 
@@ -270,7 +282,7 @@ internal sealed unsafe class ShellHost : IDisposable
     private Theme ReadTheme()
     {
         var theme = Theme.For(Settings.Appearance);
-        return Settings.Shell.WallpaperTint && _tint is { } color ? theme.Tinted(color) : theme;
+        return Settings.Shell.WallpaperTint && _tint is { } color ? theme.Tinted(color, Settings.Shell.WallpaperDepth) : theme;
     }
 
     /// <summary>Подбирает цвета под обои. Картинка читается уменьшенной и один раз на каждую смену обоев.</summary>
@@ -282,6 +294,17 @@ internal sealed unsafe class ShellHost : IDisposable
         {
             _tint = color;
             Apply(Settings);
+        }
+    }
+
+    /// <summary>Меняет частоту живого стекла: оно тратит больше всего заряда.</summary>
+    public void SetEconomy(PowerEconomy economy)
+    {
+        if (Economy != economy)
+        {
+            Economy = economy;
+            ReleaseScene(); // частота задаётся при начале захвата
+            _panels.ForEach(panel => panel.Invalidate());
         }
     }
 
@@ -486,10 +509,16 @@ internal sealed unsafe class ShellHost : IDisposable
             return false;
         }
 
-        var isLive = Settings.LiveGlass;
+        var isLive = Settings.LiveGlass && Economy != PowerEconomy.Still;
+        if (isLive && Economy == PowerEconomy.Slow && _scene is not null && _clock.Elapsed - _sceneTime < SlowGlass && !_panels.Exists(panel => panel.NeedsDrawing))
+        {
+            return false; // последний кадр не пропадёт: его заберёт ближайший проход
+        }
+
         if (isLive && !(_isSnapshot && _scene is not null))
         {
-            _scene ??= new WindowScene(Graphics, Screen, _frameArrived, IsPanel, ReadWallpaper);
+            _scene ??= new WindowScene(Graphics, Screen, _frameArrived, IsPanel, ReadWallpaper, Economy == PowerEconomy.Slow ? SlowGlass : null);
+            _sceneTime = _clock.Elapsed;
             _areas.Clear();
             foreach (var panel in _panels)
             {
@@ -635,6 +664,18 @@ internal sealed unsafe class ShellHost : IDisposable
         _wake.Dispose();
         _frameArrived.Dispose();
     }
+}
+
+/// <summary>Насколько беречь заряд аккумулятора.</summary>
+internal enum PowerEconomy
+{
+    None,
+
+    /// <summary>Живое стекло обновляется реже.</summary>
+    Slow,
+
+    /// <summary>Стекло показывает неподвижные обои.</summary>
+    Still,
 }
 
 /// <summary>Повторяющееся действие в потоке оболочки.</summary>

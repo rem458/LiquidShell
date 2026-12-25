@@ -586,7 +586,7 @@ internal sealed class Island : GlassPanel
     private Part TimerPart()
     {
         var text = _shell.Timers.Label;
-        return TextPart(_shell.Timers.IsPaused ? Glyphs.Pause : Glyphs.Timer, text, Orange, new string('0', text.Length));
+        return TextPart(_shell.Timers.IsPaused ? Glyphs.Pause : _shell.Timers.IsFocusFirst ? Glyphs.Focus : Glyphs.Timer, text, Orange, new string('0', text.Length));
     }
 
     private Part ListenerPart(bool full)
@@ -727,7 +727,7 @@ internal sealed class Island : GlassPanel
             foreach (var item in _shell.Timers.Items.Take(3))
             {
                 sections.Add((52f, (canvas, box) => DrawTime(
-                    canvas, box, QuickLook.TimeText(item.Left), Tr("Таймер на ") + TimerQuery.Describe(item.Length), item.Paused is not null, item.Id,
+                    canvas, box, QuickLook.TimeText(item.Left), item.IsFocus ? Trf($"Фокус на {TimerQuery.Describe(item.Length)}") : Tr("Таймер на ") + TimerQuery.Describe(item.Length), item.Paused is not null, item.Id,
                     () => _shell.Timers.TogglePause(item.Id), () => _shell.Timers.Extend(item.Id, TimeSpan.FromMinutes(1)), () => _shell.Timers.Cancel(item.Id))));
             }
 

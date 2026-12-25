@@ -18,14 +18,17 @@ The glass is not a picture and not a plain blur. A shader refracts whatever is r
 | **Menu bar** | Active app, network, sound, keyboard layout, weather, clock and background apps from the tray |
 | **Island** | Music with lyrics and bars that follow the sound, timer, downloads, microphone, file shelf, sign-in codes, reminders |
 | **Control Center** | Wi-Fi, Bluetooth, theme, Do Not Disturb, brightness, volume of each app, device batteries |
-| **Search** `Win` + `S` | Apps, files, math, timers, sites (`yt cats`, `wiki coffee`) and tasks in plain words |
+| **Search** `Win` + `S` | Apps, files, math, timers, sites (`yt cats`, `wiki coffee`), tasks in plain words and your own commands: one word opens everything you need for work |
 | **Clipboard** `Win` + `V` | Text, links, colors and pictures by section, full preview, pinning. Drag an item out with the mouse |
 | **Tasks** | Type “dentist tomorrow at 3pm” and the reminder arrives on time. Tasks appear in the calendar |
 | **Switcher** `Alt` + `Tab` | Live window previews, close a window without opening it, pick by number. Works over games too |
+| **Launchpad** | All apps on one screen, folders, hiding what you don't need |
+| **Focus** | A timer in the island, silence, and everything but the active window dimmed |
 | **Windows** | Overview of all windows, snapping to screen edges, file preview with Space |
 | **Screenshots** | Thumbnail in the corner, markup, text recognition |
 
-Every part can be turned off in Settings. The standard Windows one then stays in its place.
+Every part can be turned off in Settings. The standard Windows one then stays in its place. Ready-made styles change the look, and
+one file moves all your settings to another computer.
 
 <p>
 <img src="docs/images/en/clipboard.png" width="49%" alt="Clipboard: list on the left, the whole item on the right">
@@ -66,6 +69,8 @@ No tracking, no ads, no account. LiquidShell contacts only these:
 | api.github.com | the latest version number once a day (can be turned off) |
 
 Clipboard, notifications, sign-in codes and tasks stay on your computer.
+
+“Report a problem” only opens a GitHub page in your browser: you decide what to paste there.
 
 ## Limitations
 

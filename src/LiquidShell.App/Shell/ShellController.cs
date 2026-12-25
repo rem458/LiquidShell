@@ -157,6 +157,8 @@ internal sealed class ShellController : IDisposable
 
     public Agenda Agenda { get; private set; } = null!;
 
+    public FocusMode Focus { get; private set; } = null!;
+
     /// <summary>Файл с делами. Без него они живут, пока работает программа.</summary>
     public string? AgendaFile { get; init; }
 
@@ -240,6 +242,8 @@ internal sealed class ShellController : IDisposable
         ApplyKeys();
         ApplyTaskbar();
         CheckSchedules();
+        CheckPower();
+        Focus.Refresh();
         SettingsApplied?.Invoke(settings);
         _saveTimer!.Restart(); // ползунок меняет значение десятки раз в секунду, на диск пишем последнее
     });
@@ -279,6 +283,7 @@ internal sealed class ShellController : IDisposable
         Picker = new ColorPicker(this);
         Island = new Island(this);
         Sources = new IslandSources(this);
+        Focus = new FocusMode(this);
         _corners = new HotCorners(Host, RunCorner);
         _darkness = new DaySchedule((dark, _) =>
         {
@@ -327,6 +332,7 @@ internal sealed class ShellController : IDisposable
         Host.Every(2, CheckDesktop);
         Host.Every(30, Host.ReleaseUnused);
         Host.Every(10, CheckSchedules);
+        Host.Every(5, CheckPower);
         if (OwnsDesktop)
         {
             _keys = new KeyboardHook(new KeyboardActions(
@@ -397,6 +403,7 @@ internal sealed class ShellController : IDisposable
         Island.StopSound();
         ReturnMicrophones();
         Effects.Dispose();
+        Focus.Dispose();
         ReturnSnap();
         ReturnCursors();
         if (_journal.QuietStarted && StockNotifications.SetDoNotDisturb(false))
@@ -523,6 +530,7 @@ internal sealed class ShellController : IDisposable
         }
 
         _activeWindow = window;
+        Focus.Follow(window);
         Remember(window);
         Apps.Refresh();
         UpdateActive();
@@ -617,6 +625,7 @@ internal sealed class ShellController : IDisposable
         }
 
         Host.SetSuspended(fullscreen);
+        Focus.Refresh();
         ApplyKeys();
         Island.Refresh();
     }
@@ -919,6 +928,17 @@ internal sealed class ShellController : IDisposable
         });
     }
 
+    /// <summary>Заряд компьютера: тесты подставляют свой.</summary>
+    internal Func<BatteryState?> ReadBattery { get; set; } = PowerService.GetBattery;
+
+    /// <summary>Без зарядки живое стекло обновляется реже, а когда заряда почти нет, замирает.</summary>
+    internal void CheckPower()
+    {
+        const int low = 20;
+        Host.SetEconomy(!Host.Settings.Shell.BatterySaver || ReadBattery() is not { IsCharging: false } battery ? PowerEconomy.None
+            : battery.IsSaving || battery.Percent <= low ? PowerEconomy.Still : PowerEconomy.Slow);
+    }
+
     private void CheckSchedules()
     {
         if (!OwnsDesktop)
@@ -1089,6 +1109,20 @@ internal sealed class ShellController : IDisposable
     public static void LockScreen() => Keyboard.LockScreen();
 
     public void SwitchLayout() => Keyboard.Press(Keyboard.Windows, 0x20);
+
+    // --- Свои команды -----------------------------------------------------------
+
+    /// <summary>Чем запускать строки команд: тесты подставляют своё.</summary>
+    internal Action<string>? RunItem { get; set; }
+
+    /// <summary>Открывает всё, что перечислено в команде.</summary>
+    public void Run(UserCommand command)
+    {
+        foreach (var item in command.Items)
+        {
+            (RunItem ?? (location => Launch(location)))(Apps.Find(item)?.Location ?? item);
+        }
+    }
 
     // --- Dock ---------------------------------------------------------------
 

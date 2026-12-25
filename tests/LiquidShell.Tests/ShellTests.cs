@@ -183,7 +183,7 @@ public sealed partial class ShellTests(ITestOutputHelper output) : IDisposable
             using var stage = new Stage(this, new AppSettings { Appearance = mode });
             var window = new SettingsWindow(stage.Shell, () => { });
             var content = (FrameworkElement)window.Content;
-            for (var section = 0; section < 8; section++)
+            for (var section = 0; section < 9; section++)
             {
                 window.OpenSection(section);
                 content.Measure(new Size(820, 640));
@@ -199,6 +199,9 @@ public sealed partial class ShellTests(ITestOutputHelper output) : IDisposable
                 bitmap.Render(background);
                 bitmap.Render(content);
                 SavePng($"{mode}-настройки-{section + 1}", bitmap);
+                var selected = new byte[4];
+                bitmap.CopyPixels(new Int32Rect(200, 70 + (section * 36), 1, 1), selected, 4, 0);
+                Assert.True(selected[0] > selected[2] + 80, $"Раздел {section} не отмечен: {string.Join(' ', selected)}");
             }
 
             window.Close();

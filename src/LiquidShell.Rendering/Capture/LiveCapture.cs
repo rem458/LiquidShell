@@ -39,7 +39,7 @@ public sealed unsafe partial class LiveCapture : IDisposable
     private bool _touched;
     private bool _uncertain;
 
-    private LiveCapture(GraphicsDevice graphics, GraphicsCaptureItem item, NativeRect bounds, AutoResetEvent frameArrived)
+    private LiveCapture(GraphicsDevice graphics, GraphicsCaptureItem item, NativeRect bounds, AutoResetEvent frameArrived, TimeSpan? interval = null)
     {
         _graphics = graphics;
         _frameArrived = frameArrived;
@@ -62,7 +62,7 @@ public sealed unsafe partial class LiveCapture : IDisposable
         if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 26100)
             && ApiInformation.IsPropertyPresent(sessionType, "MinUpdateInterval"))
         {
-            _session.MinUpdateInterval = TimeSpan.FromMilliseconds(1); // не ограничивать 60 кадрами
+            _session.MinUpdateInterval = interval ?? TimeSpan.FromMilliseconds(1); // не ограничивать 60 кадрами
         }
 
         // Windows 11 24H2 и новее сообщает, какие области экрана изменились
@@ -85,12 +85,13 @@ public sealed unsafe partial class LiveCapture : IDisposable
             : throw new InvalidOperationException("Монитор отключён");
     }
 
+    /// <param name="interval">Не присылать кадры чаще; null — без ограничения.</param>
     /// <returns>null, если Windows не разрешает снимать это окно.</returns>
-    public static LiveCapture? OfWindow(GraphicsDevice graphics, nint window, NativeRect bounds, AutoResetEvent frameArrived)
+    public static LiveCapture? OfWindow(GraphicsDevice graphics, nint window, NativeRect bounds, AutoResetEvent frameArrived, TimeSpan? interval = null)
     {
         try
         {
-            return new LiveCapture(graphics, CreateItem(window, isWindow: true), bounds, frameArrived);
+            return new LiveCapture(graphics, CreateItem(window, isWindow: true), bounds, frameArrived, interval);
         }
         catch (Exception error) when (error is COMException or ArgumentException or InvalidOperationException && !graphics.IsLost)
         {

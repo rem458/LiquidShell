@@ -182,8 +182,30 @@ public sealed record ShellSettings
     /// <summary>Файлы, добавленные в Launchpad вручную.</summary>
     public IReadOnlyList<string> LaunchpadAdded { get; init; } = [];
 
+    /// <summary>Папки в Launchpad.</summary>
+    public IReadOnlyList<AppFolder> LaunchpadFolders { get; init; } = [];
+
+    /// <summary>Свои команды для поиска.</summary>
+    public IReadOnlyList<UserCommand> Commands { get; init; } = [];
+
+    /// <summary>Насколько сильно панели окрашены в цвет обоев: 0 — едва заметно, 1 — явно.</summary>
+    public float WallpaperDepth { get; init; }
+
+    /// <summary>Без зарядки рисовать живое стекло реже, а на последних процентах — только обои.</summary>
+    public bool BatterySaver { get; init; } = true;
+
+    /// <summary>Длительность фокуса в минутах.</summary>
+    public int FocusMinutes { get; init; } = 25;
+
+    /// <summary>В фокусе затемнять всё, кроме активного окна.</summary>
+    public bool FocusDim { get; init; } = true;
+
     public ShellSettings Normalized() => this with
     {
+        LaunchpadFolders = AppFolder.Clean(LaunchpadFolders),
+        Commands = UserCommand.Clean(Commands),
+        WallpaperDepth = float.IsFinite(WallpaperDepth) ? Math.Clamp(WallpaperDepth, 0f, 1f) : 0f,
+        FocusMinutes = Math.Clamp(FocusMinutes, 1, 600),
         LaunchpadHidden = Clean(LaunchpadHidden),
         LaunchpadShown = Clean(LaunchpadShown),
         LaunchpadAdded = Clean(LaunchpadAdded),
@@ -207,7 +229,8 @@ public sealed record ShellSettings
         other is not null && Key == other.Key && Extras == other.Extras && Additions == other.Additions && Island == other.Island
         && (DockFolders ?? []).SequenceEqual(other.DockFolders ?? []) && (Pinned ?? []).SequenceEqual(other.Pinned ?? [])
         && LaunchpadHidden.SequenceEqual(other.LaunchpadHidden) && LaunchpadShown.SequenceEqual(other.LaunchpadShown)
-        && LaunchpadAdded.SequenceEqual(other.LaunchpadAdded);
+        && LaunchpadAdded.SequenceEqual(other.LaunchpadAdded) && LaunchpadFolders.SequenceEqual(other.LaunchpadFolders) && Commands.SequenceEqual(other.Commands)
+        && (WallpaperDepth, BatterySaver, FocusMinutes, FocusDim) == (other.WallpaperDepth, other.BatterySaver, other.FocusMinutes, other.FocusDim);
 
     public override int GetHashCode() => Key.GetHashCode();
 

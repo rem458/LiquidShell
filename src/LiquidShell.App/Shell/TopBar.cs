@@ -447,6 +447,7 @@ internal sealed class TopBar : GlassPanel
     private IReadOnlyList<MenuEntry> QuietEntries() =>
     [
         new(Tr("Не беспокоить"), () => _shell.SetQuiet(false)) { Checked = true },
+        _shell.Focus.Entry(),
         MenuEntry.Separator,
         new(Tr("Расписание…"), _shell.OpenSettings),
         new(Tr("Параметры Windows…"), () => _shell.Launch("ms-settings:notifications")),

@@ -475,6 +475,7 @@ internal sealed class ControlCenter : GlassPanel
         var night = NightLight.IsOn;
         return
         [
+            _shell.Focus.Entry(),
             new(Tr("Калькулятор"), () => _shell.Launch("calc.exe")),
             night is { } on
                 ? new(Tr("Ночной свет"), () => Host.Background(() => NightLight.Set(!on), done =>

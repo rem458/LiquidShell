@@ -8,6 +8,7 @@ using LiquidShell.App.Safety;
 using LiquidShell.App.Setup;
 using LiquidShell.App.Shell;
 using LiquidShell.Core.Rules;
+using LiquidShell.Core.Search;
 using LiquidShell.Core.Settings;
 using LiquidShell.Native.Shell;
 using LiquidShell.Native.Windows;
@@ -45,6 +46,7 @@ public sealed partial class SettingsWindow : Window
         AddSection(Tr("Остров"), "\uE8D6", 0xBF5AF2, ShowIsland);
         AddSection(Tr("Рабочий стол"), "\uE7F4", 0xFF9F0A, ShowDesktop);
         AddSection(Tr("Окна программ"), "\uE737", 0x30B0C7, ShowWindows);
+        AddSection(Tr("Поиск"), "\uE721", 0xFF375F, ShowSearch);
         AddSection(Tr("Клавиши и запуск"), "\uE765", 0x8E8E93, ShowKeys);
         AddSection(Tr("О программе"), "\uE946", 0x34C759, ShowAbout);
         ((RadioButton)Sections.Children[0]).IsChecked = true;
@@ -81,6 +83,7 @@ public sealed partial class SettingsWindow : Window
         Card(Row(Tr("Язык"), Tr("После выбора программа перезапустится"), Segments(
             [(Tr("Как в Windows"), AppLanguage.Auto), ("Русский", AppLanguage.Russian), ("English", AppLanguage.English)],
             _settings.Language, ChangeLanguage)));
+        Card(Row(Tr("Готовые стили"), Tr("Меняют стекло и цвета, остальное остаётся как есть"), new TextBlock()), StyleTiles());
         Card(
             Row(Tr("Оформление"), Tr("Панели и это окно"), Segments(
                 [(Tr("Как в Windows"), AppearanceMode.Auto), (Tr("Светлое"), AppearanceMode.Light), (Tr("Тёмное"), AppearanceMode.Dark)],
@@ -91,7 +94,10 @@ public sealed partial class SettingsWindow : Window
             Row(Tr("Живое стекло"), Tr("Преломляет окна и рабочий стол под панелью"), Switch(
                 _settings.LiveGlass, value => Change(settings => settings with { LiveGlass = value }))),
             Row(Tr("Цвет от обоев"), Tr("Стекло и подсветка слегка перенимают главный цвет обоев"), Switch(
-                _settings.Shell.WallpaperTint, value => ChangeShell(shell => shell with { WallpaperTint = value }))));
+                _settings.Shell.WallpaperTint, value => ChangeShell(shell => shell with { WallpaperTint = value }))),
+            SliderRow(Tr("Сила цвета от обоев"), null, 0, 1, _settings.Shell.WallpaperDepth, Percent, value => ChangeShell(shell => shell with { WallpaperDepth = value })),
+            Row(Tr("Беречь заряд"), Tr("Без зарядки живое стекло обновляется реже, а когда осталось 20 % — замирает"), Switch(
+                _settings.Shell.BatterySaver, value => ChangeShell(shell => shell with { BatterySaver = value }))));
         var options = _settings.Shell;
         Card(
             Row(Tr("Тема по времени суток"), Tr("Днём светлая, вечером и ночью тёмная. Меняется вся Windows"), Switch(options.ThemeByTime, value => ChangeShell(shell => shell with { ThemeByTime = value }))),
@@ -172,7 +178,7 @@ public sealed partial class SettingsWindow : Window
                 }
             })),
         ]);
-        Card(Row(Tr("Программы в Launchpad"), Tr("Меняются в самом Launchpad: кнопка «Изменить» справа вверху"), Button(Tr("Вернуть исходный набор"), _shell.ResetLaunchpad)));
+        Card(Row(Tr("Программы в Launchpad"), Tr("Меняются в самом Launchpad кнопкой «Изменить». Папка: перетащите значок на значок"), Button(Tr("Вернуть исходный набор"), _shell.ResetLaunchpad)));
         Note(Tr("Закрепить программу или убрать её из Dock можно правой кнопкой мыши. Правый щелчок по стрелке в строке меню показывает панель задач Windows."));
 
         void SetFolders(IEnumerable<string> changed)
@@ -377,10 +383,7 @@ public sealed partial class SettingsWindow : Window
         var options = _settings.Shell;
         Card(
             Row(Tr("Клавиша Windows открывает Launchpad"), Tr("Сочетания с ней работают как раньше"), Switch(options.ReplaceStart, value => ChangeShell(shell => shell with { ReplaceStart = value }))),
-            Row(Tr("Alt + Пробел открывает поиск"), _shell.IsSearchHotkeyBusy ? Tr("Сочетание занято другой программой") : Tr("Программы, файлы, вычисления, «таймер 10 мин», «стоматолог завтра в 15:00», «yt котики»"), Switch(options.SearchHotkey, value => ChangeShell(shell => shell with { SearchHotkey = value }))),
-            Row(Tr("Win + S открывает поиск"), Tr("Вместо поиска Windows. То же с Win + Q"), Switch(options.ReplaceSearch, value => ChangeShell(shell => shell with { ReplaceSearch = value }))),
             Row(Tr("Win + Shift + C — пипетка"), Tr("Лупа у курсора, щелчок копирует код цвета. Есть и в меню с каплей"), Switch(options.ColorPicker, value => ChangeShell(shell => shell with { ColorPicker = value }))),
-            Row(Tr("Искать файлы"), Tr("По именам и внутри документов, если они есть в поиске Windows"), Switch(options.SearchFiles, value => ChangeShell(shell => shell with { SearchFiles = value }))),
             Row(Tr("Alt + Tab в стиле macOS"), Tr("Цифра открывает программу по номеру, Delete закрывает окно, Q — программу, H сворачивает"), Switch(options.AppSwitcher, value => ChangeShell(shell => shell with { AppSwitcher = value }))),
             Row(Tr("Alt + Tab поверх игр"), Tr("Тот же переключатель в полном экране. Если игре он мешает, выключите: останется стандартный"), Switch(options.SwitcherInGames, value => ChangeShell(shell => shell with { SwitcherInGames = value }))),
             Row(Tr("Win + 1…9 открывает программы из Dock"), Tr("По порядку слева направо, повторное нажатие сворачивает"), Switch(options.DockKeys, value => ChangeShell(shell => shell with { DockKeys = value }))),
@@ -396,6 +399,11 @@ public sealed partial class SettingsWindow : Window
             Row(Tr("«Не беспокоить» по расписанию"), Tr("Уведомления не всплывают и не звучат, но собираются в центре"), Switch(options.QuietByTime, value => ChangeShell(shell => shell with { QuietByTime = value }))),
             Row(Tr("Включать в"), null, Hour(options.QuietFrom, value => ChangeShell(shell => shell with { QuietFrom = value }))),
             Row(Tr("Выключать в"), null, Hour(options.QuietTo, value => ChangeShell(shell => shell with { QuietTo = value }))));
+        Card(
+            Row(Tr("Длительность фокуса"), Tr("Таймер в острове и «Не беспокоить». Запускается из поиска словом «фокус» и из Пункта управления, «Ещё»"), Choice(
+                [.. new[] { 15, 25, 40, 50, 90 }.Append(options.FocusMinutes).Distinct().Order().Select(minutes => (TimerQuery.Describe(TimeSpan.FromMinutes(minutes)), minutes))],
+                options.FocusMinutes, value => ChangeShell(shell => shell with { FocusMinutes = value }))),
+            Row(Tr("Затемнять остальные окна"), Tr("Пока идёт фокус, ярким остаётся только активное окно"), Switch(options.FocusDim, value => ChangeShell(shell => shell with { FocusDim = value }))));
         Card(
             Row(Tr("Запускать вместе с Windows"), Tr("Сразу при входе, раньше стандартной панели задач"), Switch(Autostart.IsEnabled, SetAutostart)),
             Row(Tr("Запускать снова после ошибки"), Tr("Не больше трёх раз в час. Windows при этом сначала вернётся в обычный вид"), Switch(options.RestartAfterCrash, value => ChangeShell(shell => shell with { RestartAfterCrash = value }))),
@@ -419,6 +427,14 @@ public sealed partial class SettingsWindow : Window
             {
                 Directory.CreateDirectory(AppPaths.Data);
                 Process.Start(new ProcessStartInfo(AppPaths.Data) { UseShellExecute = true })?.Dispose();
+            })),
+            TransferRow(),
+            Row(Tr("Что-то работает не так?"), Tr("Соберёт сведения о компьютере и журнал, личное уберёт"), Button(Tr("Сообщить о проблеме…"), () =>
+            {
+                _show = ShowProblem;
+                Refresh();
+                Scroller.ScrollToTop();
+                Motion.Enter(Page, 10);
             })));
         Note(Tr("Экран входа, запросы прав администратора и содержимое чужих программ Windows менять не позволяет, поэтому они выглядят как обычно."));
     }
@@ -538,7 +554,9 @@ public sealed partial class SettingsWindow : Window
         ];
     }
 
-    private static void OpenPage(Updater updates) => Process.Start(new ProcessStartInfo(updates.Page) { UseShellExecute = true })?.Dispose();
+    private static void OpenPage(Updater updates) => OpenAddress(updates.Page);
+
+    private static void OpenAddress(string address) => Process.Start(new ProcessStartInfo(address) { UseShellExecute = true })?.Dispose();
 
     private void OnUpdate() => Dispatcher.BeginInvoke(() =>
     {
@@ -562,6 +580,7 @@ public sealed partial class SettingsWindow : Window
         _settings = change(_settings).Normalized();
         _shell.Update(change);
         ApplyTheme();
+        MarkStyle();
     }
 
     private void ChangeLanguage(AppLanguage language)
@@ -625,9 +644,10 @@ public sealed partial class SettingsWindow : Window
         button.Checked += (_, _) =>
         {
             Heading.Text = title;
-            _show = show;
+            (_show, _edited) = (show, null);
             Refresh();
             Scroller.ScrollToTop();
+            Motion.Enter(Page, 10);
         };
         Sections.Children.Add(button);
     }
@@ -636,6 +656,7 @@ public sealed partial class SettingsWindow : Window
     {
         SaveCity(); // уходя из раздела, не теряем набранное
         (_city, _cityState) = (null, null);
+        _styles.Clear();
         Page.Children.Clear();
         _show();
     }
@@ -651,7 +672,7 @@ public sealed partial class SettingsWindow : Window
     {
         var label = new TextBlock { Text = format(value), Width = 52, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         label.SetResourceReference(TextBlock.ForegroundProperty, "Secondary");
-        var slider = new Slider
+        var slider = new SmoothSlider
         {
             Minimum = min, Maximum = max, Value = value, Width = 220, SmallChange = (max - min) / 100, LargeChange = (max - min) / 10,
         };
@@ -676,7 +697,7 @@ public sealed partial class SettingsWindow : Window
 
     private void Actions(params UIElement[] buttons)
     {
-        var panel = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var panel = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 0, 12) };
         foreach (var button in buttons)
         {
             panel.Children.Add(button);

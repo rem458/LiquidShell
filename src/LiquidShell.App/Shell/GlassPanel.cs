@@ -155,6 +155,9 @@ internal abstract class GlassPanel : IDisposable
 
     public void Invalidate() => _dirty = true;
 
+    /// <summary>Содержимое изменилось, и его видно.</summary>
+    public bool NeedsDrawing => _dirty && _shown && !IsConcealed;
+
     protected void SetArea(Box area)
     {
         _area = area;
@@ -414,6 +417,13 @@ internal abstract class GlassPanel : IDisposable
 
     /// <summary>Событие мыши без самой мыши: нужно тестам.</summary>
     internal void Act(PointerEvent e) => OnPointer(e);
+
+    /// <summary>То же для клавиш, набора и хода анимации.</summary>
+    internal void ActKey(int key) => OnKey(key);
+
+    internal void Act(char character) => OnCharacter(character);
+
+    internal void Animate(double seconds) => Step(seconds);
 
     private void OnPointer(PointerEvent e)
     {

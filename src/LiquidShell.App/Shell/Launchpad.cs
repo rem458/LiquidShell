@@ -13,6 +13,8 @@ internal sealed class TextInput(Action changed)
 
     public void Clear() => Text = "";
 
+    public void Set(string text) => Text = text;
+
     public void Type(char symbol)
     {
         const char backspace = '\b';
@@ -48,7 +50,7 @@ internal sealed class TextInput(Action changed)
 /// Программы на весь экран. Заменяет меню «Пуск». Страницы листаются колесом, стрелками
 /// и мышью с зажатой левой кнопкой. В режиме изменения щелчок убирает программу или возвращает её.
 /// </summary>
-internal sealed class Launchpad : GlassPanel
+internal sealed partial class Launchpad : GlassPanel
 {
     private const int Columns = 7;
     private const int Rows = 5;
@@ -65,7 +67,7 @@ internal sealed class Launchpad : GlassPanel
     private readonly MenuPanel _menu;
     private readonly Spring _scroll = new(0, response: 0.4, damping: 1.0);
     private readonly Queue<(long Time, float Distance)> _track = [];
-    private IReadOnlyList<InstalledApp> _apps = [];
+    private IReadOnlyList<Tile> _tiles = [];
     private int _page;
     private int _selected = -1;
     private int _wheel;
@@ -80,6 +82,9 @@ internal sealed class Launchpad : GlassPanel
         _shell = shell;
         _input = new TextInput(Filter);
         _menu = new MenuPanel(Host, shell.Popups);
+        _name = new TextInput(Invalidate);
+        _holding = Host.Every(0.1, WatchHold);
+        _holding.Enabled = false;
         shell.Apps.Changed += () =>
         {
             if (IsOpen)
@@ -101,13 +106,14 @@ internal sealed class Launchpad : GlassPanel
     /// <summary>Открытая страница, считая с нуля.</summary>
     internal int Page => _page;
 
-    internal int PageCount => Math.Max(1, (_apps.Count + PageSize - 1) / PageSize);
+    internal int PageCount => Math.Max(1, (_tiles.Count + PageSize - 1) / PageSize);
 
     public override void Open()
     {
         _input.Clear();
         _editing = false;
         _showsHidden = false;
+        ForgetFolder();
         _selected = -1;
         _page = 0;
         _scroll.Snap(0);
@@ -135,6 +141,7 @@ internal sealed class Launchpad : GlassPanel
     private void Edit(bool editing, bool hidden = false)
     {
         (_editing, _showsHidden) = (editing, hidden);
+        ForgetFolder();
         _page = 0;
         _scroll.Snap(0);
         Filter();
@@ -160,8 +167,10 @@ internal sealed class Launchpad : GlassPanel
         IEnumerable<InstalledApp> source = _editing
             ? _showsHidden ? all.Except(shown) : shown
             : isSearch ? all.Where(app => shown.Contains(app) || !AppClutter.IsUninstaller(app.Name, app.Target)) : shown;
-        _apps = isSearch ? [.. AppSearch.Find(_input.Text, source, app => app.Name)] : [.. source];
-        _selected = _input.Text.Length > 0 && _apps.Count > 0 ? 0 : -1;
+        _tiles = isSearch || _showsHidden
+            ? [.. (isSearch ? AppSearch.Find(_input.Text, source, app => app.Name) : source).Select(app => new Tile(app, null))]
+            : Arrange(shown);
+        _selected = _input.Text.Length > 0 && _tiles.Count > 0 ? 0 : -1;
         GoTo(Math.Min(_page, PageCount - 1));
         if (_input.Text.Length > 0 || !IsOpen)
         {
@@ -182,13 +191,15 @@ internal sealed class Launchpad : GlassPanel
 
     protected override bool Step(double seconds)
     {
-        if (_scroll.IsSettled)
+        var animating = !_scroll.IsSettled || !_unfold.IsSettled;
+        _scroll.Advance(seconds, 0.001);
+        _unfold.Advance(seconds, 0.004);
+        if (_unfold is { IsSettled: true, Value: 0 })
         {
-            return false;
+            _folder = null;
         }
 
-        _scroll.Advance(seconds, 0.001);
-        return true;
+        return animating;
     }
 
     protected override void Draw(Canvas canvas)
@@ -205,7 +216,7 @@ internal sealed class Launchpad : GlassPanel
 
         var side = Area.Width * 0.1f;
         DrawToolbar(canvas, side, field);
-        if (_apps.Count == 0)
+        if (_tiles.Count == 0)
         {
             canvas.Text(
                 _shell.Apps.Installed.Count == 0 ? Tr("Загружаю список программ…")
@@ -221,6 +232,7 @@ internal sealed class Launchpad : GlassPanel
         var cellWidth = (Area.Width - (2 * side)) / Columns;
         var cellHeight = (bottom - top) / Rows;
         var icon = MathF.Min(cellHeight - 56f, 92f);
+        _cells.Clear();
         for (var page = 0; page < PageCount; page++)
         {
             var offset = (page - (float)_scroll.Value) * Area.Width;
@@ -229,12 +241,12 @@ internal sealed class Launchpad : GlassPanel
                 continue;
             }
 
-            foreach (var (index, app) in _apps.Index().Skip(page * PageSize).Take(PageSize))
+            foreach (var (index, tile) in _tiles.Index().Skip(page * PageSize).Take(PageSize))
             {
                 var place = index % PageSize;
                 var cell = new Box(
                     side + (place % Columns * cellWidth) + offset, top + (place / Columns * cellHeight), cellWidth, cellHeight);
-                DrawApp(canvas, app, index, cell, icon);
+                DrawTile(canvas, tile, index, cell, icon);
             }
         }
 
@@ -245,6 +257,9 @@ internal sealed class Launchpad : GlassPanel
             canvas.Circle(x, bottom + 22f, 3.5f, page == _page ? Theme.Text : Theme.Tertiary);
             Zone(Box.Centered(x, bottom + 22f, 18f, 22f), "страница" + page, () => GoTo(target));
         }
+
+        DrawFolder(canvas, full, icon);
+        DrawLifted(canvas, icon);
     }
 
     /// <summary>Кнопки по краям и, в режиме изменения, переключатель списков.</summary>
@@ -283,20 +298,34 @@ internal sealed class Launchpad : GlassPanel
         Zone(box, text, click);
     }
 
-    private void DrawApp(Canvas canvas, InstalledApp app, int index, Box cell, float size)
+    private void DrawTile(Canvas canvas, Tile tile, int index, Box cell, float size)
     {
         var box = Box.Centered(cell.CenterX, cell.Y + 10f + (size / 2f), size, size);
-        if (index == _selected)
+        _cells.Add((tile, box));
+        if (index == _selected || (_lifted && tile == _target))
         {
-            canvas.Fill(box.Inset(-8f, -8f) with { Height = size + 40f }, 14f, Theme.Control);
+            canvas.Fill(box.Inset(-8f, -8f) with { Height = size + 40f }, 14f, _lifted ? Theme.ControlStrong : Theme.Control);
         }
 
-        _shell.Apps.DrawIcon(canvas, app, Equals(Pressed, index) ? box.Inset(size * 0.03f, size * 0.03f) : box);
-        canvas.Text(app.Name, new Box(cell.X + 6f, box.Bottom + 5f, cell.Width - 12f, 18f), 12.5f, Theme.Text, FontWeight.Medium, Align.Center);
+        if (tile.App is { } app)
+        {
+            DrawApp(canvas, app, index, box, cell.Width - 12f);
+        }
+        else
+        {
+            DrawFolderTile(canvas, tile.Folder!, index, box, cell.Width - 12f);
+        }
+    }
+
+    private void DrawApp(Canvas canvas, InstalledApp app, object index, Box box, float width)
+    {
+        var size = box.Width;
+        _shell.Apps.DrawIcon(canvas, app, Equals(Pressed, index) ? box.Inset(size * 0.03f, size * 0.03f) : box, _lifted && app == _held ? 0.25f : 1f);
+        canvas.Text(app.Name, new Box(box.CenterX - (width / 2f), box.Bottom + 5f, width, 18f), 12.5f, Theme.Text, FontWeight.Medium, Align.Center);
         var zone = box.Inset(-6f, -6f) with { Height = size + 34f };
         if (!_editing)
         {
-            Zone(zone, index, () => Launch(app), () => ShowMenu(app, box));
+            Zone(zone, index, () => Click(() => Launch(app)), () => ShowMenu(app, box), (x, y) => Hold(app, x, y), released: Drop);
             return;
         }
 
@@ -309,7 +338,7 @@ internal sealed class Launchpad : GlassPanel
             canvas.Fill(Box.Centered(x, y, 2f, 11f), 1f, Theme.White(1f));
         }
 
-        Zone(zone, index, () => _shell.SetInLaunchpad(app, _showsHidden));
+        Zone(zone, index, () => Click(() => _shell.SetInLaunchpad(app, _showsHidden)), drag: (x, y) => Hold(app, x, y), released: Drop);
     }
 
     private void ShowMenu(InstalledApp app, Box box)
@@ -323,6 +352,7 @@ internal sealed class Launchpad : GlassPanel
                 _shell.IsInLaunchpad(app)
                     ? new(Tr("Убрать из Launchpad"), () => _shell.SetInLaunchpad(app, false))
                     : new(Tr("Вернуть в Launchpad"), () => _shell.SetInLaunchpad(app, true)),
+                FolderEntry(app),
                 new(Tr("Изменить Launchpad…"), () => Edit(true)),
                 MenuEntry.Separator,
                 .. _shell.AppEntries(app, Close),
@@ -339,7 +369,7 @@ internal sealed class Launchpad : GlassPanel
 
     // --- Листание мышью -------------------------------------------------------
 
-    protected override bool CanPan => PageCount > 1;
+    protected override bool CanPan => PageCount > 1 && !IsFolderOpen;
 
     protected override void OnPan(float distance)
     {
@@ -381,6 +411,11 @@ internal sealed class Launchpad : GlassPanel
 
     private void OnWheel(int delta)
     {
+        if (IsFolderOpen)
+        {
+            return;
+        }
+
         // Сенсорная панель присылает много мелких шагов
         _wheel += delta;
         if (Math.Abs(_wheel) >= 120)
@@ -394,6 +429,17 @@ internal sealed class Launchpad : GlassPanel
     {
         switch (key)
         {
+            case Enter or Escape when _naming:
+                EndNaming(save: key == Enter);
+                break;
+
+            case Escape when IsFolderOpen:
+                CloseFolder();
+                break;
+
+            case not Escape when IsFolderOpen:
+                break;
+
             case Escape when _input.Text.Length > 0:
                 _input.Clear();
                 Filter();
@@ -407,23 +453,45 @@ internal sealed class Launchpad : GlassPanel
                 Close();
                 break;
 
-            case Enter when _editing && _selected >= 0 && _selected < _apps.Count:
-                _shell.SetInLaunchpad(_apps[_selected], _showsHidden);
+            case Enter when _selected >= 0 && _selected < _tiles.Count:
+                if (_tiles[_selected].App is not { } app)
+                {
+                    OpenFolder(_tiles[_selected].Folder!);
+                }
+                else if (_editing)
+                {
+                    _shell.SetInLaunchpad(app, _showsHidden);
+                }
+                else
+                {
+                    Launch(app);
+                }
+
                 break;
 
-            case Enter when _selected >= 0 && _selected < _apps.Count:
-                Launch(_apps[_selected]);
-                break;
-
-            case Left or Right or Up or Down when _apps.Count > 0:
+            case Left or Right or Up or Down when _tiles.Count > 0:
                 var step = key switch { Left => -1, Right => 1, Up => -Columns, _ => Columns };
-                _selected = _selected < 0 ? _page * PageSize : Math.Clamp(_selected + step, 0, _apps.Count - 1);
+                _selected = _selected < 0 ? _page * PageSize : Math.Clamp(_selected + step, 0, _tiles.Count - 1);
                 GoTo(_selected / PageSize);
                 break;
         }
     }
 
-    protected override void OnCharacter(char character) => _input.Type(character);
+    protected override void OnCharacter(char character)
+    {
+        if (_naming)
+        {
+            _name.Type(character);
+            return;
+        }
+
+        if (!char.IsControl(character))
+        {
+            CloseFolder(); // набор текста — это всегда поиск
+        }
+
+        _input.Type(character);
+    }
 
     protected override void OnDeactivated()
     {
@@ -436,6 +504,7 @@ internal sealed class Launchpad : GlassPanel
     protected override void OnClosed()
     {
         _track.Clear();
+        ForgetFolder();
         _shell.Popups.CloseAll();
     }
 }

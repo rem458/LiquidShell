@@ -82,13 +82,17 @@ internal static class Look
     public static CheckBox Switch(FrameworkElement owner, bool value, Action<bool> changed)
     {
         var box = new CheckBox { Style = (Style)owner.FindResource("Switch"), IsChecked = value };
-        box.Click += (_, _) => changed(box.IsChecked == true);
+        box.Click += (_, _) =>
+        {
+            Motion.Toggle(box);
+            changed(box.IsChecked == true);
+        };
         return box;
     }
 
     public static Border Segments<T>(FrameworkElement owner, IReadOnlyList<(string Title, T Value)> options, T current, Action<T> changed)
     {
-        var panel = new StackPanel { Orientation = Orientation.Horizontal };
+        var panel = new SlidePanel { Mark = "Selected", MarkRadius = 5 };
         var group = Guid.NewGuid().ToString();
         foreach (var (title, value) in options)
         {

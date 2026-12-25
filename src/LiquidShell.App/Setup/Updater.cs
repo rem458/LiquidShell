@@ -52,6 +52,9 @@ internal sealed class Updater(string repository, string folder, Version current,
 
     public bool IsEnabled => repository.Length > 0;
 
+    /// <summary>«владелец/проект».</summary>
+    public string Project => repository;
+
     public string Page => _state.Release?.Page is { Length: > 0 } page ? page : $"https://github.com/{repository}/releases";
 
     /// <summary>Файл новой версии.</summary>

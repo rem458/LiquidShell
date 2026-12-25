@@ -156,6 +156,8 @@ internal sealed class SearchPanel : GlassPanel
         var results = new List<Result>();
         if (query.Length > 0)
         {
+            results.AddRange(AppSearch.Find(query, Host.Settings.Shell.Commands, command => command.Name).Take(3)
+                .Select(command => new Result(command.Name, Tr("Своя команда"), Glyphs.Command, null, () => _shell.Run(command))));
             AddAnswers(results, query);
             results.AddRange(AppSearch.Find(query, _shell.Apps.Installed, app => app.Name).Take(5)
                 .Select(app => new Result(app.Name, Tr("Программа"), "", app, () =>
@@ -223,6 +225,15 @@ internal sealed class SearchPanel : GlassPanel
         else if (TimerQuery.IsTimer(query))
         {
             results.Add(new(Tr("Напишите время, например «таймер 10 мин»"), Tr("Таймер"), Glyphs.Timer, null, () => { }));
+        }
+
+        var isFocusStart = query.Length >= 3 && Tr("фокус").StartsWith(query, StringComparison.CurrentCultureIgnoreCase);
+        if (FocusQuery.TryParse(query, _shell.Focus.Usual, out var focus) || isFocusStart)
+        {
+            var time = isFocusStart ? _shell.Focus.Usual : focus;
+            results.Add(_shell.Focus.IsOn && (isFocusStart || time == _shell.Focus.Usual)
+                ? new(Tr("Закончить фокус"), Tr("Фокус"), Glyphs.Focus, null, _shell.Focus.Stop)
+                : new(Trf($"Фокус на {TimerQuery.Describe(time)}"), Tr("Запустить"), Glyphs.Focus, null, () => _shell.Focus.Start(time)));
         }
 
         if (TimerQuery.IsStopwatch(query))

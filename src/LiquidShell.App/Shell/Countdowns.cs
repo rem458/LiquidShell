@@ -8,7 +8,8 @@ namespace LiquidShell.App.Shell;
 /// <summary>Запущенный таймер.</summary>
 /// <param name="End">Когда прозвонит, всемирное время: перевод часов на него не влияет.</param>
 /// <param name="Paused">Сколько оставалось, когда нажали паузу; null — таймер идёт.</param>
-internal sealed record Countdown(int Id, TimeSpan Length, DateTime End, TimeSpan? Paused = null)
+/// <param name="IsFocus">Это не просто таймер, а режим фокуса.</param>
+internal sealed record Countdown(int Id, TimeSpan Length, DateTime End, TimeSpan? Paused = null, bool IsFocus = false)
 {
     /// <summary>Сколько осталось; неполная секунда считается целой, чтобы отсчёт кончался нулём.</summary>
     public TimeSpan Left => TimeSpan.FromSeconds(Math.Max(0, Math.Ceiling((Paused ?? End - DateTime.UtcNow).TotalSeconds)));
@@ -53,7 +54,10 @@ internal sealed class Countdowns
 
     public event Action? Changed;
 
-    public void Start(TimeSpan length) => Set([.. Items, new Countdown(++_last, length, DateTime.UtcNow + length)]);
+    /// <summary>В одной строке сейчас показан фокус.</summary>
+    public bool IsFocusFirst => Items is [{ IsFocus: true }, ..];
+
+    public void Start(TimeSpan length, bool isFocus = false) => Set([.. Items, new Countdown(++_last, length, DateTime.UtcNow + length, IsFocus: isFocus)]);
 
     public void Cancel(int id) => Set(Items.Where(item => item.Id != id));
 
@@ -94,7 +98,21 @@ internal sealed class Countdowns
             Set(Items.Except(finished));
 
             // Поверх игры сообщение не появится, его видно после выхода из неё, а сигнал слышен сразу
-            _shell.Notice.Show(Tr("Таймер"), Trf($"Прошло {string.Join(Tr(" и "), finished.Select(item => TimerQuery.Describe(item.Length)))}."));
+            var usual = finished.Where(item => !item.IsFocus).ToList();
+            if (finished.Find(item => item.IsFocus) is { } focus)
+            {
+                _shell.Notice.Show(Tr("Фокус закончен"), Trf($"{TimerQuery.Describe(focus.Length)} позади. Самое время отдохнуть."));
+                _shell.Island.Show(new IslandNote("фокус", Glyphs.Focus, Tr("Фокус закончен"), Seconds: 20)
+                {
+                    Button = Tr("Перерыв 5 мин"), Click = () => Start(TimeSpan.FromMinutes(5)),
+                });
+            }
+
+            if (usual.Count > 0)
+            {
+                _shell.Notice.Show(Tr("Таймер"), Trf($"Прошло {string.Join(Tr(" и "), usual.Select(item => TimerQuery.Describe(item.Length)))}."));
+            }
+
             if (!_shell.Host.IsHeadless)
             {
                 _shell.Host.Background(Ring);
@@ -139,7 +157,7 @@ internal sealed class Countdowns
         new(Tr("Добавить минуту"), () => Extend(item.Id, TimeSpan.FromMinutes(1))),
         new(Tr("Добавить 5 минут"), () => Extend(item.Id, TimeSpan.FromMinutes(5))),
         MenuEntry.Separator,
-        new(Trf($"Остановить таймер на {TimerQuery.Describe(item.Length)}"), () => Cancel(item.Id)),
+        new(item.IsFocus ? Tr("Закончить фокус") : Trf($"Остановить таймер на {TimerQuery.Describe(item.Length)}"), () => Cancel(item.Id)),
     ];
 }
 

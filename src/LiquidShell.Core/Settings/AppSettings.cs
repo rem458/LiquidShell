@@ -55,7 +55,7 @@ public sealed record AppSettings
 /// <summary>Читает и сохраняет настройки в формате JSON.</summary>
 public sealed class SettingsStore(string path)
 {
-    private static readonly JsonSerializerOptions Options = new()
+    internal static readonly JsonSerializerOptions Options = new()
     {
         WriteIndented = true,
         Converters = { new JsonStringEnumConverter() },

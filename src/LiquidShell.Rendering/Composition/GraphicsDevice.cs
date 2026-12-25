@@ -50,6 +50,8 @@ public sealed class GraphicsDevice : IDisposable
         }
 
         Composition = DComp.DCompositionCreateDevice<IDCompositionDevice>(Dxgi);
+        using var adapter = Dxgi.GetAdapter();
+        AdapterName = adapter.Description.Description.TrimEnd('\0', ' ');
     }
 
     public ID3D11Device Device { get; }
@@ -61,6 +63,9 @@ public sealed class GraphicsDevice : IDisposable
     public ID2D1Device Direct2D { get; }
 
     public IDCompositionDevice Composition { get; }
+
+    /// <summary>Название видеокарты.</summary>
+    public string AdapterName { get; }
 
     /// <summary>Видеодрайвер перезапущен или обновлён: все ресурсы нужно создать заново.</summary>
     public bool IsLost => Device.DeviceRemovedReason.Failure;
