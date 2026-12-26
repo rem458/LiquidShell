@@ -766,3 +766,6 @@ Windows не ответила => Windows did not respond
 Убрать из папки => Remove from folder
 Переименовать => Rename
 Расформировать папку => Ungroup folder
+
+# Версия 2.3.1
+Эта программа не принимает щелчки отсюда. Её значок есть на панели Windows внизу. => This app does not accept clicks from here. Its icon is on the Windows taskbar below.

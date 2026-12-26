@@ -87,6 +87,13 @@ public sealed partial class DesktopTests(ITestOutputHelper output) : IDisposable
             taskbar.StandardInput.WriteLine();
             Assert.True(int.Parse(Answer(taskbar), CultureInfo.InvariantCulture) >= 2); // Windows узнаёт всё то же самое
 
+            // Опоздавшую программу спрашиваем отдельно, и она показывает свой значок ещё раз
+            var before = Volatile.Read(ref changes);
+            program.StandardInput.WriteLine("Подсказка до вопроса");
+            Eventually(() => tray.Icons[0].Tip == "Подсказка до вопроса", "Подсказка не обновилась");
+            tray.Ask([icon with { Callback = 0 }]);
+            Eventually(() => Volatile.Read(ref changes) > before + 1 && tray.Icons is [{ CanClick: true }], "На отдельный вопрос программа не ответила");
+
             // Программа спрашивает, где её значок, чтобы открыть окно рядом
             var place = new NativeRect { Left = 700, Top = 40, Right = 744, Bottom = 84 };
             tray.SetPlaces(new Dictionary<TrayKey, NativeRect> { [icon.Key] = place });

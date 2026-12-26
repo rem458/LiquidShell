@@ -66,6 +66,8 @@ public sealed unsafe partial class TrayHost : IDisposable
     private volatile bool _stopping;
     private nint _window;
     private nint _shell;
+    private long _askAt;
+    private volatile nint[]? _asked;
 
     /// <param name="changed">Значки изменились. Вызывается в потоке окна и должно вернуться сразу.</param>
     public TrayHost(Action changed, Action<string> log)
@@ -153,6 +155,19 @@ public sealed unsafe partial class TrayHost : IDisposable
         return result;
     }
 
+    /// <summary>
+    /// Просит ещё раз показать свой значок тех, чей ответ достался настоящей панели: при запуске она на миг
+    /// оказывается впереди, и опоздавшие пишут прямо ей. Программы с правами системы не ответят и теперь.
+    /// </summary>
+    public void Ask(IEnumerable<TrayIcon> missing)
+    {
+        _asked = [.. missing.Where(icon => icon.Path != "explorer.exe").Select(icon => icon.Window).Where(window => window != 0).Distinct()];
+        if (!_stopping)
+        {
+            _wake.Set();
+        }
+    }
+
     private void Run()
     {
         _current = this;
@@ -205,6 +220,23 @@ public sealed unsafe partial class TrayHost : IDisposable
             Raise();
         }
 
+        // Спрашиваем, только что проверив, что стоим впереди: иначе ответ снова достанется не нам
+        if (Interlocked.Exchange(ref _asked, null) is { } asked)
+        {
+            var created = RegisterWindowMessage("TaskbarCreated");
+            foreach (var window in asked)
+            {
+                SendNotifyMessage(window, created, 0, 0);
+            }
+        }
+
+        if (_askAt != 0 && _askAt <= Environment.TickCount64)
+        {
+            _askAt = 0;
+            var known = _icons;
+            Task.Run(() => Ask(FindMissing(known, _ => null)));
+        }
+
         // Программа могла завершиться, не убрав значок
         if (_known.RemoveAll(icon => !Win32.IsWindow(icon.Window)) > 0)
         {
@@ -227,6 +259,8 @@ public sealed unsafe partial class TrayHost : IDisposable
         Volatile.Write(ref _window, window);
         Raise();
         SendNotifyMessage(Everyone, RegisterWindowMessage("TaskbarCreated"), 0, 0); // просьба прислать значки заново
+        const int patience = 2000;
+        _askAt = Environment.TickCount64 + patience; // кто не успел, тех спросим по отдельности
     }
 
     /// <summary>Ставит окно перед настоящей панелью и на то же место: его положение могут спросить.</summary>
@@ -480,8 +514,7 @@ public sealed unsafe partial class TrayHost : IDisposable
     {
         _stopping = true;
         _wake.Set();
-        _thread.Join();
-        _wake.Dispose();
+        _thread.Join(); // событие не закрываем: им ещё может воспользоваться поиск опоздавших значков
     }
 
     [StructLayout(LayoutKind.Sequential)]

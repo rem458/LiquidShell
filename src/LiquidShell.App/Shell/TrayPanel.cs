@@ -78,6 +78,7 @@ internal sealed partial class TrayPanel : GlassPanel
             {
                 _missing = missing;
                 Refresh();
+                tray.Ask(missing); // ответившие станут обычными значками с меню
             });
         }
     }
@@ -277,6 +278,7 @@ internal sealed partial class TrayPanel : GlassPanel
         else
         {
             _shell.ToggleTaskbar(); // значок есть на стандартной панели, там он ответит
+            _shell.Notice.Show(Describe(icon), Tr("Эта программа не принимает щелчки отсюда. Её значок есть на панели Windows внизу."));
         }
 
         return false;
