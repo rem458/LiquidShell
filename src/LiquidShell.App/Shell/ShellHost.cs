@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using LiquidShell.Core.Settings;
 using LiquidShell.Native;
@@ -51,6 +52,14 @@ internal sealed unsafe class ShellHost : IDisposable
     private TimeSpan _snapshotUntil;
     private long _beat;
     private TimeSpan _previous;
+    private ExceptionDispatchInfo? _failure; // графика отказала внутри обработчика, откуда ошибку выпускать нельзя
+    private readonly Queue<long> _losses = [];
+    private bool _isCalm;
+
+    /// <summary>Столько сбоев видеокарты за <see cref="LossWindow"/> мс, и живое стекло выключается до следующего запуска.</summary>
+    private const int LossLimit = 3;
+    private const long LossWindow = 10 * 60 * 1000;
+    private const int RestoreAttempts = 40;
 
     public ShellHost(AppSettings settings, Action<string> log)
     {
@@ -77,6 +86,8 @@ internal sealed unsafe class ShellHost : IDisposable
     public float ScreenWidth => Screen.Width / Scale;
 
     public float ScreenHeight => Screen.Height / Scale;
+
+    internal Func<GraphicsDevice> CreateGraphics { get; init; } = () => new GraphicsDevice();
 
     /// <summary>Панели рисуются только в память, окна не показываются. Нужно для снимков в тестах.</summary>
     public bool IsHeadless { get; init; }
@@ -113,6 +124,9 @@ internal sealed unsafe class ShellHost : IDisposable
 
     public event Action? SettingsChanged;
 
+    /// <summary>Видеокарта отказывала несколько раз подряд, и живое стекло выключено до следующего запуска.</summary>
+    public event Action? Calmed;
+
     public event Action? DisplayChanged;
 
     /// <summary>Запускает поток. <paramref name="build"/> создаёт панели, <paramref name="release"/> их закрывает.</summary>
@@ -127,7 +141,7 @@ internal sealed unsafe class ShellHost : IDisposable
     public void Prepare()
     {
         ReadDisplay();
-        Graphics = new GraphicsDevice();
+        Graphics = CreateGraphics();
         AdapterName = Graphics.AdapterName;
         Canvas = new Canvas(Graphics);
     }
@@ -357,14 +371,9 @@ internal sealed unsafe class ShellHost : IDisposable
                 {
                     Loop();
                 }
-                catch (Exception error) when (error is SharpGenException or COMException or InvalidOperationException)
+                catch (Exception error) when (IsGraphicsError(error))
                 {
-                    // Драйвер перезапущен, монитор отключён или захват прерван: создаём графику заново
-                    _log($"Отрисовка прервана, перезапуск: {error.Message}");
-                    ReleaseGraphics();
-                    Thread.Sleep(500);
-                    Prepare();
-                    _panels.ForEach(panel => panel.Invalidate());
+                    Restore(error);
                 }
             }
         }
@@ -387,6 +396,63 @@ internal sealed unsafe class ShellHost : IDisposable
         }
     }
 
+    /// <summary>Драйвер перезапущен, монитор отключён или захват прерван: создаёт графику заново.</summary>
+    private void Restore(Exception error)
+    {
+        _step = "восстановление графики";
+        _failure = null;
+        var isLost = Graphics.IsLost;
+        var message = error.Message.Split('\n')[0].Trim();
+        _log($"Отрисовка прервана, перезапуск: {(isLost ? $"видеокарта, {Graphics.LossReason}" : $"0x{error.HResult:X8} {message}")}");
+        ReleaseGraphics();
+
+        // Остатки старого устройства, которые ждут сборщика мусора, держали бы его и мешали создать новое
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        for (var attempt = 1; ; attempt++)
+        {
+            Thread.Sleep(500); // драйверу нужно время, чтобы вернуться
+            try
+            {
+                Prepare();
+                break;
+            }
+            catch (Exception again) when (IsGraphicsError(again) && attempt < RestoreAttempts && !_stopping)
+            {
+                if (attempt == 1)
+                {
+                    _log($"Видеокарта ещё не готова: 0x{again.HResult:X8}");
+                }
+            }
+        }
+
+        _panels.ForEach(panel => panel.Invalidate());
+        if (isLost)
+        {
+            CountLoss();
+        }
+    }
+
+    /// <summary>Частые сбои: оставляет самое простое, что можно рисовать, чтобы не нагружать видеокарту.</summary>
+    private void CountLoss()
+    {
+        var now = Environment.TickCount64;
+        _losses.Enqueue(now);
+        while (now - _losses.Peek() > LossWindow)
+        {
+            _losses.Dequeue();
+        }
+
+        if (!_isCalm && _losses.Count >= LossLimit)
+        {
+            _isCalm = true;
+            _log($"Сбоев видеокарты подряд: {_losses.Count}. Живое стекло выключено до следующего запуска");
+            Post(() => Calmed?.Invoke());
+        }
+    }
+
+    private static bool IsGraphicsError(Exception error) => error is SharpGenException or COMException or InvalidOperationException;
+
     /// <summary>Поток остановился из-за ошибки: программу нужно закрыть, чтобы вернуть панель задач.</summary>
     public event Action? Failed;
 
@@ -400,6 +466,14 @@ internal sealed unsafe class ShellHost : IDisposable
         while (!_stopping)
         {
             var (animating, drawn) = Frame();
+            _failure?.Throw();
+            if (Graphics.IsLost)
+            {
+                // Когда ничего не меняется, рисовать нечего, и сам вывод о потере не сообщил бы:
+                // на экране так и висела бы мёртвая картинка
+                throw new InvalidOperationException("видеокарта перезапущена");
+            }
+
             var now = _previous;
             _step = "ожидание";
             if (animating)
@@ -484,12 +558,19 @@ internal sealed unsafe class ShellHost : IDisposable
         }
     }
 
-    /// <summary>Ошибка в одном действии не должна закрывать всю оболочку.</summary>
+    /// <summary>
+    /// Ошибка в одном действии не должна закрывать всю оболочку. Отказ графики запоминается до конца кадра:
+    /// действие могла вызвать сама Windows, а сквозь неё исключения не проходят.
+    /// </summary>
     public void Guard(Action action)
     {
         try
         {
             action();
+        }
+        catch (SharpGenException error) when (_thread is not null)
+        {
+            _failure ??= ExceptionDispatchInfo.Capture(error);
         }
         catch (Exception error) when (error is not SharpGenException)
         {
@@ -509,7 +590,7 @@ internal sealed unsafe class ShellHost : IDisposable
             return false;
         }
 
-        var isLive = Settings.LiveGlass && Economy != PowerEconomy.Still;
+        var isLive = Settings.LiveGlass && !_isCalm && Economy != PowerEconomy.Still;
         if (isLive && Economy == PowerEconomy.Slow && _scene is not null && _clock.Elapsed - _sceneTime < SlowGlass && !_panels.Exists(panel => panel.NeedsDrawing))
         {
             return false; // последний кадр не пропадёт: его заберёт ближайший проход
@@ -616,8 +697,9 @@ internal sealed unsafe class ShellHost : IDisposable
 
     private void ReleaseScene()
     {
-        _scene?.Dispose();
+        var scene = _scene;
         _scene = null;
+        scene?.Dispose();
     }
 
     private void ReleaseBackdrops()
@@ -629,11 +711,24 @@ internal sealed unsafe class ShellHost : IDisposable
 
     private void ReleaseGraphics()
     {
-        GraphicsReleasing?.Invoke();
-        ReleaseBackdrops();
-        _panels.ForEach(panel => panel.ReleaseGraphics());
-        Canvas?.Dispose();
-        Graphics?.Dispose();
+        // У потерянной видеокарты отказать может любой шаг, а остальные всё равно нужны
+        Release(() => GraphicsReleasing?.Invoke());
+        Release(ReleaseBackdrops);
+        _panels.ForEach(panel => Release(panel.ReleaseGraphics));
+        Release(() => Canvas?.Dispose());
+        Release(() => Graphics?.Dispose());
+
+        void Release(Action action)
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception error) when (IsGraphicsError(error))
+            {
+                _log($"Графика освобождена не до конца: {error.GetType().Name} 0x{error.HResult:X8}");
+            }
+        }
     }
 
     public void Dispose()

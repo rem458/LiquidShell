@@ -8,9 +8,26 @@ namespace LiquidShell.TestWindow;
 /// Печатает дескриптор окна, затем выполняет команды по одной в строке:
 /// fullscreen, window, maximize, minimize, move x y, hang мс, close.
 /// Вместо окна может изобразить панель задач (tray) или фоновую программу со значком (icon).
+/// Слово clear даёт прозрачное окно, а overlay — ещё и такое, сквозь которое проходят щелчки.
 /// </summary>
 internal static class Program
 {
+    private const int NoRedirectionBitmap = 0x00200000;
+    private const int Overlay = NoRedirectionBitmap | 0x08080020; // не активируется, слоистое, пропускает мышь
+
+    private sealed class SampleForm(int extended) : Form
+    {
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var parameters = base.CreateParams;
+                parameters.ExStyle |= extended;
+                return parameters;
+            }
+        }
+    }
+
     [STAThread]
     private static void Main(string[] args)
     {
@@ -29,7 +46,7 @@ internal static class Program
         }
 
         var numbers = args.Take(4).Select(value => int.Parse(value, CultureInfo.InvariantCulture)).ToArray();
-        using var form = new Form
+        using var form = new SampleForm(args.Contains("overlay") ? Overlay : args.Contains("clear") ? NoRedirectionBitmap : 0)
         {
             Text = "Проверка LiquidShell",
             StartPosition = FormStartPosition.Manual,

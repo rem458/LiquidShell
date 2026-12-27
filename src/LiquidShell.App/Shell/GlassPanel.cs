@@ -563,10 +563,10 @@ internal abstract class GlassPanel : IDisposable
 
     internal void ReleaseGraphics()
     {
-        _surface?.Dispose();
-        _surface = null;
-        _glass?.Dispose();
-        _glass = null;
+        var (surface, glass) = (_surface, _glass);
+        (_surface, _glass) = (null, null); // даже если освободить не удастся, пользоваться ими больше нельзя
+        surface?.Dispose();
+        glass?.Dispose();
     }
 
     public virtual void Dispose()

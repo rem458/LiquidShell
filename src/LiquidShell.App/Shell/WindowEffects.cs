@@ -422,9 +422,10 @@ internal sealed class WindowEffects : IDisposable
 
     private void DropExpected()
     {
-        _expected?.Capture.Dispose();
+        var dropped = _expected;
         _expected = null;
         TakeOff();
+        dropped?.Capture.Dispose();
     }
 
     private void TakeOff()
@@ -785,7 +786,13 @@ internal sealed class WindowEffects : IDisposable
         _surface = null;
     }
 
-    private void ReleaseGraphics() => Stop();
+    /// <summary>Видеокарта перезапущена. Сначала убираем картинки с экрана: освобождение остального может не удаться.</summary>
+    private void ReleaseGraphics()
+    {
+        _window?.Hide();
+        _cover.Hide();
+        Stop();
+    }
 
     public void Dispose()
     {

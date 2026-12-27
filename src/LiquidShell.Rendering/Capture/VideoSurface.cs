@@ -15,7 +15,6 @@ namespace LiquidShell.Rendering.Capture;
 /// </summary>
 public sealed partial class VideoSurface : IDisposable
 {
-    private readonly GraphicsDevice _graphics;
     private readonly MediaPlayer _player;
     private readonly MediaSource _source;
     private readonly Action _changed;
@@ -24,9 +23,8 @@ public sealed partial class VideoSurface : IDisposable
     private volatile bool _disposed;
 
     /// <param name="changed">Пришёл новый кадр, стала известна длина или случилась ошибка. Вызывается в чужом потоке.</param>
-    public VideoSurface(GraphicsDevice graphics, string path, Action changed)
+    public VideoSurface(string path, Action changed)
     {
-        _graphics = graphics;
         _changed = changed;
         _source = MediaSource.CreateFromUri(new Uri(path));
         _player = new MediaPlayer { IsVideoFrameServerEnabled = true, IsLoopingEnabled = false, AutoPlay = true };
@@ -79,7 +77,7 @@ public sealed partial class VideoSurface : IDisposable
 
     /// <summary>Забирает свежий кадр. Вызывается из потока отрисовки.</summary>
     /// <param name="width">Ширина, в которой видео показано: лишние точки не считаются.</param>
-    public void Update(int width, int height)
+    public void Update(GraphicsDevice graphics, int width, int height)
     {
         if (Size.Width == 0 || width < 1 || height < 1)
         {
@@ -88,9 +86,8 @@ public sealed partial class VideoSurface : IDisposable
 
         if (_texture is null || _texture.Width != width || _texture.Height != height)
         {
-            _target?.Dispose();
-            _target = null;
-            RenderTexture.Ensure(ref _texture, _graphics.Device, (uint)width, (uint)height);
+            ReleaseGraphics();
+            RenderTexture.Ensure(ref _texture, graphics.Device, (uint)width, (uint)height);
             using var surface = _texture!.Texture.QueryInterface<IDXGISurface>();
             Marshal.ThrowExceptionForHR(CreateDirect3D11SurfaceFromDXGISurface(surface.NativePointer, out var pointer));
             try
@@ -104,6 +101,14 @@ public sealed partial class VideoSurface : IDisposable
         }
 
         _player.CopyFrameToVideoSurface(_target);
+    }
+
+    /// <summary>Освобождает кадр: видеокарта перезапущена. Следующий <see cref="Update"/> создаст его заново.</summary>
+    public void ReleaseGraphics()
+    {
+        _target?.Dispose();
+        _texture?.Dispose();
+        (_target, _texture) = (null, null);
     }
 
     private void Notify()
@@ -120,8 +125,7 @@ public sealed partial class VideoSurface : IDisposable
         _player.Source = null;
         _player.Dispose();
         _source.Dispose();
-        _target?.Dispose();
-        _texture?.Dispose();
+        ReleaseGraphics();
     }
 
     [LibraryImport("d3d11.dll")]

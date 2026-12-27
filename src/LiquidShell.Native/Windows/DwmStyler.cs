@@ -5,8 +5,8 @@ namespace LiquidShell.Native.Windows;
 
 /// <summary>Оформление, которое DWM разрешает задать чужому окну.</summary>
 /// <param name="BorderColor">Цвет рамки в формате 0x00BBGGRR.</param>
-/// <param name="Backdrop">Полупрозрачный фон заголовка.</param>
-public sealed record WindowStyle(int BorderColor, bool Backdrop);
+/// <param name="Backdrop">Полупрозрачный фон заголовка; null — оставить тот, что выбрала сама программа.</param>
+public sealed record WindowStyle(int BorderColor, bool? Backdrop);
 
 /// <summary>Меняет оформление чужих окон средствами DWM, без внедрения в процессы.</summary>
 public static unsafe class DwmStyler
@@ -37,7 +37,12 @@ public static unsafe class DwmStyler
 
         var corner = Set(window, CornerPreference, CornerRound);
         var border = Set(window, BorderColorAttribute, style.BorderColor);
-        var backdrop = Set(window, SystemBackdropType, style.Backdrop ? BackdropAcrylic : BackdropAuto);
+        var backdrop = Set(window, SystemBackdropType, style.Backdrop switch
+        {
+            true => BackdropAcrylic,
+            false => BackdropAuto,
+            null => journal.FindWindow(window)?.Backdrop ?? BackdropAuto,
+        });
         if (corner && border && backdrop)
         {
             return true;

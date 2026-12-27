@@ -111,6 +111,7 @@ internal sealed class WindowStyleService : IDisposable
             case WindowChange.Shown:
                 Evaluate(window);
                 UpdateShadow();
+                _tracker.PostLater(() => Evaluate(window), 1000); // прозрачным окно нередко становится уже после появления
                 break;
 
             case WindowChange.Hidden when window == _active:
@@ -195,14 +196,15 @@ internal sealed class WindowStyleService : IDisposable
             return;
         }
 
-        if (current == _style || _refused.Contains(window))
+        var style = WindowInspector.CanBeTransparent(window) ? _style with { Backdrop = null } : _style;
+        if (current == style || _refused.Contains(window))
         {
             return;
         }
 
-        if (DwmStyler.Apply(window, _style, _journal))
+        if (DwmStyler.Apply(window, style, _journal))
         {
-            _styled[window] = _style;
+            _styled[window] = style;
         }
         else
         {

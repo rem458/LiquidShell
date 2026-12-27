@@ -66,7 +66,18 @@ public static unsafe partial class Notifications
         }
     }
 
-    public static void Clear() => UserNotificationListener.Current.ClearNotifications();
+    /// <summary>Убирает все уведомления. Если Windows не может сделать это разом, убирает по одному.</summary>
+    public static void Clear()
+    {
+        try
+        {
+            UserNotificationListener.Current.ClearNotifications();
+        }
+        catch (COMException)
+        {
+            Remove(Read().Select(item => item.Id));
+        }
+    }
 
     /// <summary>
     /// Включает или выключает «Не беспокоить» в самой Windows: уведомления не всплывают и не звучат, но собираются в центре.

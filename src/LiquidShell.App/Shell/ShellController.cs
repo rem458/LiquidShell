@@ -308,6 +308,8 @@ internal sealed class ShellController : IDisposable
         StateChanged += ControlCenter.Refresh;
         Host.DisplayChanged += OnDisplayChanged;
         Host.SnapshotEnded += OnSnapshotEnded;
+        Host.Calmed += () => Notice.Show(
+            Tr("Сбой видеокарты"), Tr("Драйвер видеокарты несколько раз перезапустился. Чтобы меньше его нагружать, живое стекло выключено до следующего запуска LiquidShell."));
         SystemEvents.UserPreferenceChanged += OnPreferenceChanged;
 
         _saveTimer = Host.Every(0.8, SaveSettings);

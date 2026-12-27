@@ -100,6 +100,31 @@ public sealed unsafe partial class WindowStylingTests(ITestOutputHelper output) 
         Assert.True(SessionJournal.Read(JournalPath).IsEmpty);
     }
 
+    [Fact]
+    public void Под_прозрачными_окнами_стекла_нет_а_наложения_не_оформляются()
+    {
+        const int mica = 2;
+        using var overlay = new TestProgram("overlay");
+        using var clear = new TestProgram("clear");
+        using var usual = new TestProgram();
+        Assert.True(Win32.DwmSetWindowAttribute(clear.Window, 38, mica, sizeof(int)) >= 0);
+        using var service = Start(OnlyTestWindow);
+        Eventually(() => Corner(usual.Window) == 2 && Corner(clear.Window) == 2, "Обычные окна не оформлены");
+        Assert.Equal(3, Attribute(usual.Window, 38));
+        Assert.Equal(mica, Attribute(clear.Window, 38)); // остаётся то, что выбрала сама программа
+        Assert.Equal((0, 0), (Corner(overlay.Window), Attribute(overlay.Window, 38)));
+    }
+
+    [Fact]
+    public void Окно_ставшее_прозрачным_после_появления_теряет_стекло()
+    {
+        using var service = Start(OnlyTestWindow);
+        using var program = new TestProgram();
+        Eventually(() => Attribute(program.Window, 38) == 3, "Окно не оформлено");
+        SetWindowLongPtr(program.Window, -20, Win32.GetWindowLongPtr(program.Window, -20) | 0x00080020);
+        Eventually(() => Attribute(program.Window, 38) == 0 && Corner(program.Window) == 0, "Наложение осталось со стеклом");
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -273,6 +298,9 @@ public sealed unsafe partial class WindowStylingTests(ITestOutputHelper output) 
         }
     }
 
+    [LibraryImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+    private static partial nint SetWindowLongPtr(nint window, int index, nint value);
+
     [LibraryImport("user32.dll")]
     private static partial nint GetWindow(nint window, uint relation);
 
@@ -284,9 +312,9 @@ public sealed unsafe partial class WindowStylingTests(ITestOutputHelper output) 
     {
         private readonly Process _process;
 
-        public TestProgram()
+        public TestProgram(string kind = "")
         {
-            _process = Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, Program), "200 200 500 320")
+            _process = Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, Program), "200 200 500 320 " + kind)
             {
                 UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true,
             })!;

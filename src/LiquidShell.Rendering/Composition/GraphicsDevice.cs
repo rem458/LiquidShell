@@ -20,16 +20,15 @@ public sealed class GraphicsDevice : IDisposable
     private ulong _fenceValue;
 
     public GraphicsDevice()
+        : this(Create())
     {
-        D3D11.D3D11CreateDevice(
-            null,
-            DriverType.Hardware,
-            DeviceCreationFlags.BgraSupport,
-            [FeatureLevel.Level_11_1, FeatureLevel.Level_11_0],
-            out ID3D11Device? device,
-            out ID3D11DeviceContext? context).CheckError();
-        Device = device!;
-        Context = context!;
+    }
+
+    /// <param name="device">Готовое устройство: тесты дают такое, которое можно сломать.</param>
+    public GraphicsDevice(ID3D11Device device)
+    {
+        Device = device;
+        Context = device.ImmediateContext;
 
         // Захват экрана обращается к устройству из собственных потоков
         using (var multithread = Context.QueryInterface<ID3D11Multithread>())
@@ -54,6 +53,17 @@ public sealed class GraphicsDevice : IDisposable
         AdapterName = adapter.Description.Description.TrimEnd('\0', ' ');
     }
 
+    private static ID3D11Device Create()
+    {
+        D3D11.D3D11CreateDevice(
+            null,
+            DriverType.Hardware,
+            DeviceCreationFlags.BgraSupport,
+            [FeatureLevel.Level_11_1, FeatureLevel.Level_11_0],
+            out ID3D11Device? device).CheckError();
+        return device!;
+    }
+
     public ID3D11Device Device { get; }
 
     public ID3D11DeviceContext Context { get; }
@@ -69,6 +79,16 @@ public sealed class GraphicsDevice : IDisposable
 
     /// <summary>Видеодрайвер перезапущен или обновлён: все ресурсы нужно создать заново.</summary>
     public bool IsLost => Device.DeviceRemovedReason.Failure;
+
+    /// <summary>Почему устройство потеряно: завис драйвер, обновлён, сбой внутри него.</summary>
+    public string LossReason
+    {
+        get
+        {
+            var reason = Device.DeviceRemovedReason;
+            return $"0x{reason.Code:X8} {reason.ApiCode}";
+        }
+    }
 
     /// <summary>Ждёт, пока видеокарта выполнит всё отправленное. Поток при этом спит.</summary>
     /// <returns>false, если видеокарта не ответила.</returns>

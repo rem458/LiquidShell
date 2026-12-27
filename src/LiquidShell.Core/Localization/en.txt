@@ -769,3 +769,8 @@ Windows не ответила => Windows did not respond
 
 # Версия 2.3.1
 Эта программа не принимает щелчки отсюда. Её значок есть на панели Windows внизу. => This app does not accept clicks from here. Its icon is on the Windows taskbar below.
+
+
+# Версия 2.3.2
+Сбой видеокарты => Graphics driver problem
+Драйвер видеокарты несколько раз перезапустился. Чтобы меньше его нагружать, живое стекло выключено до следующего запуска LiquidShell. => The graphics driver restarted several times. To put less load on it, live glass is off until LiquidShell starts again.

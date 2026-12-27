@@ -19,14 +19,24 @@ public static unsafe class WindowInspector
         "TopLevelWindowForOverflowXamlIsland",
     ];
 
-    /// <summary>Обычное окно программы с заголовком, а не меню, подсказка или часть оболочки.</summary>
+    /// <summary>Наложение поверх экрана: щелчки проходят сквозь него или не делают его активным.</summary>
+    private const uint ClickThrough = Win32.WsExTransparent | Win32.WsExNoActivate;
+
+    /// <summary>
+    /// У окна могут быть прозрачные места: стекло под ним было бы видно целиком, даже если само окно не видно.
+    /// Так же выглядит программа, у которой после сбоя видеокарты пропала картинка.
+    /// </summary>
+    public static bool CanBeTransparent(nint window) =>
+        ((long)Win32.GetWindowLongPtr(window, ExtendedStyleIndex) & (Win32.WsExLayered | Win32.WsExNoRedirectionBitmap)) != 0;
+
+    /// <summary>Обычное окно программы с заголовком, а не меню, подсказка, наложение или часть оболочки.</summary>
     public static bool IsApplicationWindow(nint window)
     {
         var style = (long)Win32.GetWindowLongPtr(window, StyleIndex);
         var extended = (long)Win32.GetWindowLongPtr(window, ExtendedStyleIndex);
         return (style & WsChild) == 0
             && (style & WsCaption) == WsCaption
-            && (extended & Win32.WsExToolWindow) == 0
+            && (extended & (Win32.WsExToolWindow | ClickThrough)) == 0
             && !IsShell(window)
             && !IsOwn(window);
     }

@@ -36,6 +36,7 @@ internal sealed class QuickLook : GlassPanel
     {
         _shell = shell;
         _selection = new Poller<string?>(Host, () => FileSelection.Read(_source), Follow);
+        Host.GraphicsReleasing += () => _video?.ReleaseGraphics();
         _watch = Host.Every(0.25, Watch);
         _watch.Enabled = false;
     }
@@ -192,7 +193,7 @@ internal sealed class QuickLook : GlassPanel
         }
         else if (content.Kind == PreviewKind.Media && !Host.IsHeadless)
         {
-            _video = new VideoSurface(Host.Graphics, path, () => Host.Post(OnVideo));
+            _video = new VideoSurface(path, () => Host.Post(OnVideo));
         }
 
         Arrange();
@@ -354,7 +355,7 @@ internal sealed class QuickLook : GlassPanel
         if (_video is { Error: null } video && _videoSize.Width > 0)
         {
             var picture = WindowGrid.Fit(body, _videoSize);
-            video.Update((int)(picture.Width * Host.Scale), (int)(picture.Height * Host.Scale));
+            video.Update(Host.Graphics, (int)(picture.Width * Host.Scale), (int)(picture.Height * Host.Scale));
             canvas.Fill(picture, 0f, Theme.Black(1f));
             if (video.Texture is { } frame)
             {

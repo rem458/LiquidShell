@@ -50,6 +50,7 @@ public sealed unsafe class WindowTracker : IDisposable
     private readonly ConcurrentQueue<Action> _actions = new();
     private readonly AutoResetEvent _wake = new(false);
     private readonly List<(WindowChange Change, nint Window)> _pending = [];
+    private readonly PriorityQueue<Action, long> _later = new();
     private readonly Thread _thread;
     private nint _followed;
     private nint _followHook;
@@ -75,6 +76,9 @@ public sealed unsafe class WindowTracker : IDisposable
         _actions.Enqueue(action);
         _wake.Set();
     }
+
+    /// <summary>То же, но через указанное время. Вызывать из обработчиков.</summary>
+    public void PostLater(Action action, int milliseconds) => _later.Enqueue(action, Environment.TickCount64 + milliseconds);
 
     /// <summary>
     /// Следит за движением одного окна. Подписка на все окна сразу
@@ -118,7 +122,8 @@ public sealed unsafe class WindowTracker : IDisposable
         var wake = _wake.SafeWaitHandle.DangerousGetHandle();
         while (!_stopping)
         {
-            Win32.MsgWaitForMultipleObjectsEx(1, &wake, uint.MaxValue, AllInput, InputAvailable);
+            var wait = _later.TryPeek(out _, out var next) ? (uint)Math.Max(0, next - Environment.TickCount64) : uint.MaxValue;
+            Win32.MsgWaitForMultipleObjectsEx(1, &wake, wait, AllInput, InputAvailable);
             while (Win32.PeekMessage(out var message, 0, 0, 0, 1))
             {
                 Win32.DispatchMessage(message);
@@ -127,6 +132,11 @@ public sealed unsafe class WindowTracker : IDisposable
             while (_actions.TryDequeue(out var action))
             {
                 Guard(action);
+            }
+
+            while (_later.TryPeek(out _, out var due) && due <= Environment.TickCount64)
+            {
+                Guard(_later.Dequeue());
             }
 
             // Обработчик может получить новые события, они попадут в следующий проход
