@@ -40,6 +40,7 @@ public sealed partial class SetupWindow : Window
         _settings = new SettingsStore(installer.Place.Settings).Load();
         _pages = [ShowWelcome, ShowLook, ShowFeatures, ShowReady];
         InitializeComponent();
+        FontFamily = AppFont.Family(_settings.Shell.Look.Font);
         Height = Math.Min(Height, SystemParameters.WorkArea.Height);
         Side.Child = _preview;
         Open(0);
@@ -267,7 +268,7 @@ public sealed partial class SetupWindow : Window
     {
         Body.Children.Add(new TextBlock
         {
-            Text = title, FontFamily = new FontFamily("Segoe UI Variable Display, Segoe UI"), FontSize = 30, FontWeight = FontWeights.SemiBold,
+            Text = title, FontSize = 30, FontWeight = FontWeights.SemiBold,
             TextWrapping = TextWrapping.Wrap, LineHeight = 38, Margin = new Thickness(0, 0, 0, text is null ? 14 : 8),
         });
         if (text is not null)

@@ -1,5 +1,6 @@
 using System.Numerics;
 using LiquidShell.Core.Animation;
+using LiquidShell.Core.Settings;
 using LiquidShell.Native;
 using LiquidShell.Native.Windows;
 using LiquidShell.Rendering.Capture;
@@ -60,7 +61,7 @@ internal sealed class WindowEffects : IDisposable
 
     /// <summary>Окно снимается: ждём кадр или того, что с окном произойдёт.</summary>
     private sealed record Shot(
-        nint Window, LiveCapture Capture, NativeRect Frame, (float Left, float Right, float Y) Spot, Action<bool>? Ready = null)
+        nint Window, LiveCapture Capture, NativeRect Frame, DockSpot Spot, Action<bool>? Ready = null)
     {
         /// <summary>Когда перестать ждать.</summary>
         public long Until { get; set; }
@@ -84,7 +85,7 @@ internal sealed class WindowEffects : IDisposable
 
         public required NativeRect Frame { get; set; }
 
-        public required (float Left, float Right, float Y) Spot { get; init; }
+        public required DockSpot Spot { get; init; }
 
         public required bool Enters { get; set; }
 
@@ -376,14 +377,20 @@ internal sealed class WindowEffects : IDisposable
     private void Leave(Shot shot, Action? act, bool isKept = true)
     {
         Mute(shot.Window);
+        var picture = shot.Capture.Detach();
         Fly(new Flight
         {
-            Window = shot.Window, Picture = shot.Capture.Detach(), Frame = shot.Frame, Spot = shot.Spot, Enters = false, IsKept = isKept,
+            Window = shot.Window, Picture = picture, Frame = shot.Frame, Spot = isKept ? _shell.Dock.SpotOf(shot.Window, minimizes: true) : shot.Spot, Enters = false, IsKept = isKept,
         });
         if (act is not null)
         {
             _ = Win32.DwmFlush(); // картинка уже лежит точно поверх окна, теперь его можно убрать
             act();
+        }
+
+        if (isKept && picture is not null)
+        {
+            _shell.Dock.Keep(shot.Window, picture); // к концу полёта картинка уже стоит в Dock
         }
     }
 
@@ -553,13 +560,16 @@ internal sealed class WindowEffects : IDisposable
     }
 
     /// <returns>false, если Windows ещё не забрала прошлые кадры и этот пропал.</returns>
-    private bool Draw(WindowPicture picture, NativeRect frame, (float Left, float Right, float Y) spot, double progress)
+    private bool Draw(WindowPicture picture, NativeRect frame, DockSpot spot, double progress)
     {
         var (left, top) = (Host.Screen.Left, Host.Screen.Top);
         _genie!.Draw(
             _surface!, picture,
             new Vector4(frame.Left - left, frame.Top - top, frame.Right - left, frame.Bottom - top),
-            new Vector3(spot.Left - left, spot.Right - left, spot.Y - top), progress);
+            spot.Side == DockSide.Bottom
+                ? new Vector3(spot.From - left, spot.To - left, spot.Depth - top)
+                : new Vector3(spot.From - top, spot.To - top, spot.Depth - left),
+            progress, spot.Side switch { DockSide.Right => 1, DockSide.Left => 2, _ => 0 });
         return _surface!.TryPresent();
     }
 

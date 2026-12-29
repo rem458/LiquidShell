@@ -43,6 +43,9 @@ internal sealed class Popups
     /// <summary>Ключ того, что открыло панель: повторный щелчок по нему закрывает её.</summary>
     public object? Source { get; private set; }
 
+    /// <summary>Открытые панели, начиная с первой: нужно тестам.</summary>
+    internal IReadOnlyList<GlassPanel> Panels => _open;
+
     public event Action? Changed;
 
     public void Open(GlassPanel panel, object source)
@@ -153,6 +156,14 @@ internal sealed class MenuPanel : GlassPanel
     public void Show(IReadOnlyList<MenuEntry> entries, float x, float y, bool above, object source)
     {
         Prepare(entries, x, y, above);
+        _popups.Open(this, source);
+    }
+
+    /// <summary>Показывает меню у значка в Dock.</summary>
+    public void Show(IReadOnlyList<MenuEntry> entries, DockAnchor anchor, object source)
+    {
+        Prepare(entries, 0f, 0f, above: false);
+        SetArea(anchor.Place(Area.Width, Area.Height, Host.ScreenWidth, Host.ScreenHeight));
         _popups.Open(this, source);
     }
 

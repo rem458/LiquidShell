@@ -26,8 +26,7 @@ internal sealed class FolderStack : GlassPanel
     private string _path = "";
     private string _title = "";
     private string _hint = "";
-    private float _center;
-    private float _bottom;
+    private DockAnchor _anchor;
 
     public FolderStack(ShellController shell)
         : base(shell.Host, "LiquidShell.Stack") => _shell = shell;
@@ -38,14 +37,16 @@ internal sealed class FolderStack : GlassPanel
 
     protected override float OverlayStrength => Math.Min(1f, Host.Settings.GlassTint + 0.1f);
 
-    protected override Vector2 EntranceOrigin => new(Area.Width > 0f ? Math.Clamp((_center - Area.X) / Area.Width, 0f, 1f) : 0.5f, 1f);
+    protected override Vector2 EntranceOrigin => Area is { Width: > 0f, Height: > 0f }
+        ? new(Math.Clamp((_anchor.X - Area.X) / Area.Width, 0f, 1f), Math.Clamp((_anchor.Y - Area.Y) / Area.Height, 0f, 1f))
+        : new(0.5f, 1f);
 
     protected override float EntranceScale => 0.8f;
 
     internal int Count => _entries.Count;
 
     /// <summary>Читает папку и показывает её над значком. Повторный вызов закрывает.</summary>
-    public void Toggle(string path, string title, float center, float bottom)
+    public void Toggle(string path, string title, DockAnchor anchor)
     {
         if (IsOpen && path == _path)
         {
@@ -53,7 +54,7 @@ internal sealed class FolderStack : GlassPanel
             return;
         }
 
-        Host.Background(() => Read(path), result => Show(path, title, result.Entries, result.Problem, center, bottom));
+        Host.Background(() => Read(path), result => Show(path, title, result.Entries, result.Problem, anchor));
     }
 
     internal static (IReadOnlyList<Entry> Entries, string? Problem) Read(string path)
@@ -75,7 +76,7 @@ internal sealed class FolderStack : GlassPanel
         }
     }
 
-    internal void Show(string path, string title, IReadOnlyList<Entry> entries, string? problem, float center, float bottom)
+    internal void Show(string path, string title, IReadOnlyList<Entry> entries, string? problem, DockAnchor anchor)
     {
         if (Host.IsSuspended)
         {
@@ -83,7 +84,7 @@ internal sealed class FolderStack : GlassPanel
         }
 
         ReleasePictures();
-        (_path, _title, _entries, _center, _bottom) = (path, title, entries, center, bottom);
+        (_path, _title, _entries, _anchor) = (path, title, entries, anchor);
         _hint = problem ?? (entries.Count == 0 ? Tr("Папка пуста") : "");
         _scroll.Reset();
         var columns = Math.Clamp(entries.Count, 3, Columns);
@@ -91,9 +92,7 @@ internal sealed class FolderStack : GlassPanel
         var width = (columns * CellWidth) + (2f * Side);
         var view = entries.Count == 0 ? 60f : Math.Min(rows, MaxRows) * CellHeight;
         var height = Header + view + Side;
-        SetArea(new Box(
-            MathF.Round(Math.Clamp(center - (width / 2f), 8f, Math.Max(8f, Host.ScreenWidth - width - 8f))), MathF.Round(_bottom - height),
-            width, height));
+        SetArea(anchor.Place(width, height, Host.ScreenWidth, Host.ScreenHeight));
         _scroll.Layout(new Box(Side, Header, width - (2f * Side), view), rows * CellHeight);
         _shell.Popups.Open(this, path);
     }

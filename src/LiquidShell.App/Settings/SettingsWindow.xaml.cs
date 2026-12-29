@@ -45,6 +45,7 @@ public sealed partial class SettingsWindow : Window
         AddSection(Tr("Dock и строка меню"), "\uE90E", 0x3A3A3C, ShowDock);
         AddSection(Tr("Остров"), "\uE8D6", 0xBF5AF2, ShowIsland);
         AddSection(Tr("Рабочий стол"), "\uE7F4", 0xFF9F0A, ShowDesktop);
+        AddSection(Tr("Праздник и обои"), "\uE706", 0xFF453A, ShowLively);
         AddSection(Tr("Окна программ"), "\uE737", 0x30B0C7, ShowWindows);
         AddSection(Tr("Поиск"), "\uE721", 0xFF375F, ShowSearch);
         AddSection(Tr("Клавиши и запуск"), "\uE765", 0x8E8E93, ShowKeys);
@@ -88,6 +89,12 @@ public sealed partial class SettingsWindow : Window
             Row(Tr("Оформление"), Tr("Панели и это окно"), Segments(
                 [(Tr("Как в Windows"), AppearanceMode.Auto), (Tr("Светлое"), AppearanceMode.Light), (Tr("Тёмное"), AppearanceMode.Dark)],
                 _settings.Appearance, value => Change(settings => settings with { Appearance = value }))),
+            Row(Tr("Шрифт"), Tr("Inter похож на шрифт macOS. В систему он не ставится"), Segments(
+                [("Inter", PanelFont.Inter), ("Windows", PanelFont.Windows)], _settings.Shell.Look.Font, value =>
+                {
+                    ChangeLook(look => look with { Font = value });
+                    FontFamily = AppFont.Family(value);
+                })),
             SliderRow(Tr("Плотность панелей"), Tr("Чем выше, тем легче читать текст и тем слабее видно фон"), 0, 1, _settings.GlassTint,
                 Percent, value => Change(settings => settings with { GlassTint = value })));
         Card(
@@ -152,16 +159,39 @@ public sealed partial class SettingsWindow : Window
     {
         var options = _settings.Shell;
         Card(
+            Row(Tr("Место Dock"), null, Segments(
+                [(Tr("Слева"), DockSide.Left), (Tr("Снизу"), DockSide.Bottom), (Tr("Справа"), DockSide.Right)],
+                options.Look.DockSide, value => ChangeLook(look => look with { DockSide = value }))),
             SliderRow(Tr("Размер значков"), null, 28, 96, options.DockIconSize, Pixels, value => ChangeShell(shell => shell with { DockIconSize = value })),
             SliderRow(Tr("Увеличение под курсором"), null, 1, 2.2, options.DockMagnification, value => "×" + value.ToString("0.0", Lang.Culture), value => ChangeShell(shell => shell with { DockMagnification = value })),
             Row(Tr("Миниатюры окон над значком"), Tr("Наведите курсор на открытую программу: окно можно выбрать или закрыть"), Switch(options.DockPreviews, value => ChangeShell(shell => shell with { DockPreviews = value }))),
+            Row(Tr("Свёрнутые окна в Dock"), Tr("Каждое свёрнутое окно стоит отдельной картинкой рядом с корзиной"), Switch(options.Look.DockWindows, value => ChangeLook(look => look with { DockWindows = value }))),
+            Row(Tr("Недавние файлы программы"), Tr("Правый щелчок по значку показывает файлы, которые она открывала"), Switch(options.Look.DockRecents, value => ChangeLook(look => look with { DockRecents = value }))),
             Row(Tr("Анимация окон"), Tr("Окна втягиваются в Dock и вылетают из него, а при Alt + Tab плавно выходят вперёд"), Switch(options.WindowEffects, value => ChangeShell(shell => shell with { WindowEffects = value }))),
-            Row(Tr("Скрывать Dock автоматически"), Tr("Появляется, когда курсор касается нижнего края"), Switch(options.DockAutoHide, value => ChangeShell(shell => shell with { DockAutoHide = value }))),
-            Row(Tr("Развёрнутые окна до низа экрана"), Tr("Dock уезжает и возвращается, когда курсор касается нижнего края"), Switch(options.FullHeightWindows, value => ChangeShell(shell => shell with { FullHeightWindows = value }))),
-            Row(Tr("Число уведомлений на значках"), Tr("Пропадает, когда вы открываете программу"), Switch(options.DockBadges, value => ChangeShell(shell => shell with { DockBadges = value }))),
-            Row(Tr("Одинаковая форма значков"), Tr("Ставит значки программ на скруглённые плитки"), Switch(options.UniformIcons, value => ChangeShell(shell => shell with { UniformIcons = value }))));
+            Row(Tr("Скрывать Dock автоматически"), Tr("Появляется, когда курсор касается края экрана"), Switch(options.DockAutoHide, value => ChangeShell(shell => shell with { DockAutoHide = value }))),
+            Row(Tr("Развёрнутые окна до края экрана"), Tr("Dock уезжает и возвращается, когда курсор касается края"), Switch(options.FullHeightWindows, value => ChangeShell(shell => shell with { FullHeightWindows = value }))),
+            Row(Tr("Значок подпрыгивает, когда программа зовёт"), Tr("Например, пришло сообщение или закончилась работа"), Switch(options.Lively.DockAttention, value => ChangeLively(lively => lively with { DockAttention = value }))),
+            Row(Tr("Число уведомлений на значках"), Tr("Пропадает, когда вы открываете программу"), Switch(options.DockBadges, value => ChangeShell(shell => shell with { DockBadges = value }))));
+        List<UIElement> icons =
+        [
+            Row(Tr("Одинаковая форма значков"), Tr("Ставит значки программ на скруглённые плитки"), Switch(options.UniformIcons, value =>
+            {
+                ChangeShell(shell => shell with { UniformIcons = value });
+                Refresh();
+            })),
+        ];
+        if (options.UniformIcons)
+        {
+            icons.Add(Row(Tr("Стиль значков"), null, Segments(
+                [(Tr("Цветные"), IconStyle.Color), (Tr("Тёмные"), IconStyle.Dark), (Tr("Прозрачные"), IconStyle.Clear), (Tr("В тон"), IconStyle.Tinted)],
+                options.Look.IconStyle, value => ChangeLook(look => look with { IconStyle = value }))));
+            icons.Add(Row(Tr("Свои значки у программ Windows"), Tr("Проводник, Калькулятор, Блокнот и другие нарисованы в одном стиле"), Switch(options.Look.SystemIcons, value => ChangeLook(look => look with { SystemIcons = value }))));
+        }
+
+        Card([.. icons]);
         Card(
             Row(Tr("Скрывать панель задач Windows"), Tr("Возвращается при выходе и при сбое программы"), Switch(options.HideTaskbar, value => ChangeShell(shell => shell with { HideTaskbar = value }))),
+            Row(Tr("Прозрачная строка меню"), Tr("Без подложки: текст сам становится светлым или тёмным под обои"), Switch(options.Lively.ClearMenuBar, value => ChangeLively(lively => lively with { ClearMenuBar = value }))),
             Row(Tr("Секунды в часах"), null, Switch(options.ClockSeconds, value => ChangeShell(shell => shell with { ClockSeconds = value }))),
             Row(Tr("Фоновые программы на стекле"), Tr("Стрелка в строке меню показывает значки из трея. Выключено — открывает панель Windows"), Switch(options.TrayPanel, value => ChangeShell(shell => shell with { TrayPanel = value }))),
             Row(Tr("Проигрыватель в строке меню"), Tr("Когда песню не показывает остров"), Switch(options.MenuBarPlayer, value => ChangeShell(shell => shell with { MenuBarPlayer = value }))));
@@ -229,7 +259,7 @@ public sealed partial class SettingsWindow : Window
         Grid Corner(string title, CornerAction current, Func<ShellSettings, CornerAction, ShellSettings> change) => Row(title, null, Choice(
         [
             (Tr("Ничего"), CornerAction.None), (Tr("Обзор окон"), CornerAction.Overview), (Tr("Рабочий стол"), CornerAction.Desktop),
-            ("Launchpad", CornerAction.Launchpad), (Tr("Уведомления"), CornerAction.Notifications), (Tr("Заблокировать экран"), CornerAction.LockScreen),
+            ("Launchpad", CornerAction.Launchpad), (Tr("Уведомления"), CornerAction.Notifications), (Tr("Заблокировать экран"), CornerAction.LockScreen), (Tr("Заставка с часами"), CornerAction.ClockScreen),
         ], current, value => ChangeShell(shell => change(shell, value))));
     }
 
@@ -384,6 +414,9 @@ public sealed partial class SettingsWindow : Window
         Card(
             Row(Tr("Клавиша Windows открывает Launchpad"), Tr("Сочетания с ней работают как раньше"), Switch(options.ReplaceStart, value => ChangeShell(shell => shell with { ReplaceStart = value }))),
             Row(Tr("Win + Shift + C — пипетка"), Tr("Лупа у курсора, щелчок копирует код цвета. Есть и в меню с каплей"), Switch(options.ColorPicker, value => ChangeShell(shell => shell with { ColorPicker = value }))),
+            Row(Tr("Win + Shift + R — запись экрана"), Tr("Весь экран, окно или область. То же сочетание заканчивает запись"), Switch(options.Lively.RecordKey, value => ChangeLively(lively => lively with { RecordKey = value }))),
+            Row(Tr("Записывать звук компьютера"), Tr("Микрофон не записывается"), Switch(options.Lively.RecordSound, value => ChangeLively(lively => lively with { RecordSound = value }))),
+            Row(Tr("Win + Shift + N — заметки"), Tr("В поиске: «заметка купить ёлку»"), Switch(options.Lively.NotesKey, value => ChangeLively(lively => lively with { NotesKey = value }))),
             Row(Tr("Alt + Tab в стиле macOS"), Tr("Цифра открывает программу по номеру, Delete закрывает окно, Q — программу, H сворачивает"), Switch(options.AppSwitcher, value => ChangeShell(shell => shell with { AppSwitcher = value }))),
             Row(Tr("Alt + Tab поверх игр"), Tr("Тот же переключатель в полном экране. Если игре он мешает, выключите: останется стандартный"), Switch(options.SwitcherInGames, value => ChangeShell(shell => shell with { SwitcherInGames = value }))),
             Row(Tr("Win + 1…9 открывает программы из Dock"), Tr("По порядку слева направо, повторное нажатие сворачивает"), Switch(options.DockKeys, value => ChangeShell(shell => shell with { DockKeys = value }))),
@@ -655,7 +688,7 @@ public sealed partial class SettingsWindow : Window
     private void Refresh()
     {
         SaveCity(); // уходя из раздела, не теряем набранное
-        (_city, _cityState) = (null, null);
+        (_city, _cityState, _event) = (null, null, null);
         _styles.Clear();
         Page.Children.Clear();
         _show();
@@ -717,7 +750,11 @@ public sealed partial class SettingsWindow : Window
 
     private static string Pixels(float value) => $"{value:0} px";
 
-    private void ApplyTheme() => Paint(Resources, Theme.For(_settings.Appearance).IsDark);
+    private void ApplyTheme()
+    {
+        Paint(Resources, Theme.For(_settings.Appearance).IsDark);
+        FontFamily = AppFont.Family(_settings.Shell.Look.Font);
+    }
 
     private void OnCloseClick(object sender, RoutedEventArgs e) => Close();
 

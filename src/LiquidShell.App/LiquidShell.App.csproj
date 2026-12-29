@@ -7,7 +7,7 @@
     <RootNamespace>LiquidShell.App</RootNamespace>
     <UseWPF>true</UseWPF>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>2.3.2</Version>
+    <Version>2.5.0</Version>
     <Authors>rem458, Claude</Authors>
     <Company>rem458</Company>
     <Copyright>© 2026 rem458. Лицензия MIT</Copyright>
@@ -33,6 +33,8 @@
   <ItemGroup>
     <Resource Include="Assets\author.png" />
     <Resource Include="Assets\claude.png" />
+    <Resource Include="Assets\Inter.ttf" />
+    <Resource Include="Assets\Inter-OFL.txt" />
     <Resource Include="LiquidShell.ico" />
   </ItemGroup>
 

@@ -114,4 +114,13 @@ internal static class Glyphs
     public const string Stopwatch = "\uE121";
     public const string Warning = "\uE7BA";
     public const string Command = "\uE945";
+
+    /// <summary>Снежинки в шрифте нет: её рисует <see cref="Canvas"/>.</summary>
+    public const string Snowflake = "❄";
+    public const string Calendar = "\uE787";
+    public const string Note = "\uE70B";
+    public const string Record = "\uE7C8";
+    public const string Layout = "\uE8A9";
+    public const string Add = "\uE710";
+    public const string Computer = "\uE977";
 }

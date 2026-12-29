@@ -40,7 +40,7 @@ public enum VolumeKey
 public readonly record struct KeyboardOptions(
     bool WindowsKey = false, bool QuickSettings = false, bool Switcher = false, bool Clipboard = false,
     bool Notifications = false, bool Volume = false, bool Overview = false, bool QuickLook = false,
-    bool ColorPicker = false, bool DockKeys = false, bool Search = false);
+    bool ColorPicker = false, bool DockKeys = false, bool Search = false, bool Notes = false, bool Record = false);
 
 /// <summary>Что делать с перехваченными клавишами. Всё вызывается в потоке перехвата и должно вернуться сразу.</summary>
 /// <param name="WindowsTapped">Клавиша Windows нажата и отпущена без других клавиш.</param>
@@ -61,13 +61,16 @@ public readonly record struct KeyboardOptions(
 /// <param name="ColorPicker">Win+Shift+C. false — оставить нажатие Windows.</param>
 /// <param name="DockKey">Win+1…9, номер от 1. false — оставить нажатие Windows.</param>
 /// <param name="Search">Win+S или Win+Q. false — оставить нажатие Windows.</param>
+/// <param name="Notes">Win+Shift+N. false — оставить нажатие Windows.</param>
+/// <param name="Record">Win+Shift+R. false — оставить нажатие Windows.</param>
 /// <param name="Closing">Нажато Alt+F4: активное окно, скорее всего, сейчас закроется.</param>
 /// <param name="Switch">Alt+Tab. false — оставить нажатие Windows: оболочка сейчас не отвечает.</param>
 public sealed record KeyboardActions(
     Action WindowsTapped, Action Screenshot, Func<bool> QuickSettings, Func<SwitchCommand, bool> Switch,
     Func<bool> Clipboard, Func<bool> Notifications, Func<VolumeKey, bool> Volume, Func<bool> Overview,
     Func<bool> QuickLook, Action? Closing = null, Action? CapsLock = null, Action? LayoutKeys = null,
-    Func<bool>? ColorPicker = null, Func<int, bool>? DockKey = null, Func<bool>? Search = null);
+    Func<bool>? ColorPicker = null, Func<int, bool>? DockKey = null, Func<bool>? Search = null,
+    Func<bool>? Notes = null, Func<bool>? Record = null);
 
 /// <summary>
 /// Перехватывает клавишу Windows, Win+A, Win+S, Win+V, Win+N, Win+Tab, Win+1…9, Alt+Tab, громкость и пробел в Проводнике. Остальные сочетания работают как обычно.
@@ -306,20 +309,25 @@ public sealed unsafe partial class KeyboardHook : IDisposable
     /// <summary>Win вместе с буквой.</summary>
     private bool RunShortcut(uint key, bool alt)
     {
-        const uint picker = 'C';
         var options = Options;
-        var action = key switch
+        var shift = IsHeld(Keyboard.Shift);
+        var action = shift ? key switch
+        {
+            'C' when options.ColorPicker => _actions.ColorPicker,
+            'N' when options.Notes => _actions.Notes,
+            'R' when options.Record => _actions.Record,
+            _ => null,
+        } : key switch
         {
             'A' when options.QuickSettings => _actions.QuickSettings,
             'S' or 'Q' when options.Search => _actions.Search,
             'V' when options.Clipboard => _actions.Clipboard,
             'N' when options.Notifications => _actions.Notifications,
             Tab when options.Overview => _actions.Overview,
-            picker when options.ColorPicker => _actions.ColorPicker,
             >= '1' and <= '9' when options.DockKeys && _actions.DockKey is { } press => () => press((int)(key - '0')),
             _ => null,
         };
-        if (action is null || alt || !IsWindowsHeld() || IsHeld(Keyboard.Shift) != (key == picker) || IsHeld(Keyboard.Control))
+        if (action is null || alt || !IsWindowsHeld() || IsHeld(Keyboard.Control))
         {
             return false;
         }

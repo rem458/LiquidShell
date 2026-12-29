@@ -144,6 +144,7 @@ internal sealed unsafe class ShellHost : IDisposable
         Graphics = CreateGraphics();
         AdapterName = Graphics.AdapterName;
         Canvas = new Canvas(Graphics);
+        ApplyFont();
     }
 
     /// <summary>Выполняет действие в потоке оболочки.</summary>
@@ -283,6 +284,7 @@ internal sealed unsafe class ShellHost : IDisposable
     {
         Settings = settings;
         Theme = ReadTheme();
+        ApplyFont();
         if (!settings.LiveGlass)
         {
             ReleaseScene();
@@ -293,6 +295,14 @@ internal sealed unsafe class ShellHost : IDisposable
         SettingsChanged?.Invoke();
     }
 
+    private void ApplyFont()
+    {
+        if (Canvas?.UseFont(Settings.Shell.Look.Font) == false)
+        {
+            _log("Свой шрифт не загрузился, остаётся шрифт Windows");
+        }
+    }
+
     private Theme ReadTheme()
     {
         var theme = Theme.For(Settings.Appearance);
@@ -300,7 +310,28 @@ internal sealed unsafe class ShellHost : IDisposable
     }
 
     /// <summary>Подбирает цвета под обои. Картинка читается уменьшенной и один раз на каждую смену обоев.</summary>
-    public void ReadTint() => Background(() => WallpaperColor.Find(Wallpaper.Read(96, 54)), SetTint);
+    public void ReadTint() => Background(() =>
+    {
+        const int width = 96; // строка меню занимает в такой картинке две верхние строки точек
+        var pixels = Wallpaper.Read(width, 54);
+        return (Color: WallpaperColor.Find(pixels), Bar: (BarTone.Read(pixels, width, 2, 0f, 0.25f), BarTone.Read(pixels, width, 2, 0.7f, 1f)));
+    }, found =>
+    {
+        SetBarTones(found.Bar);
+        SetTint(found.Color);
+    });
+
+    /// <summary>Обои под левым и правым краем строки меню; null, пока они не прочитаны.</summary>
+    public (BarTone Left, BarTone Right)? BarTones { get; private set; }
+
+    internal void SetBarTones((BarTone Left, BarTone Right) tones)
+    {
+        if (BarTones != tones)
+        {
+            BarTones = tones;
+            _panels.ForEach(panel => panel.Invalidate());
+        }
+    }
 
     internal void SetTint(Hsl? color)
     {
@@ -626,7 +657,10 @@ internal sealed unsafe class ShellHost : IDisposable
         return drawn;
     }
 
-    internal bool IsPanel(nint window) => Array.Exists(_windows, item => item.View == window || item.Input == window);
+    internal bool IsPanel(nint window) => Array.Exists(_windows, item => item.View == window || item.Input == window) || Scenery?.View == window;
+
+    /// <summary>Окно с украшением рабочего стола: в стекле панелей его быть не должно, иначе они перерисовывались бы вместе с ним.</summary>
+    internal OverlayWindow? Scenery { get; set; }
 
     private Rendering.Glass.Backdrop ReadWallpaper() =>
         (_still ??= new StillBackdrop(Graphics, Wallpaper.Read(Screen.Width, Screen.Height), Screen)).Backdrop;

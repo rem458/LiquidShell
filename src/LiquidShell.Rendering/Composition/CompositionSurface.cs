@@ -16,7 +16,7 @@ public sealed class CompositionSurface : IDisposable
     private readonly IDCompositionEffectGroup? _effect;
     private readonly IDXGISwapChain1? _swapChain;
     private ID3D11Texture2D? _offscreen;
-    private (float Opacity, float Scale, float Shift) _pose = (1f, 1f, 0f);
+    private (float Opacity, float Scale, Vector2 Shift) _pose = (1f, 1f, default);
     private ID2D1Bitmap1? _canvasBitmap;
 
     /// <param name="window">Окно для вывода; 0 — рисовать только в память.</param>
@@ -110,8 +110,8 @@ public sealed class CompositionSurface : IDisposable
 
     /// <summary>Прозрачность, масштаб и сдвиг всей панели. Меняются без перерисовки.</summary>
     /// <param name="origin">Точка, относительно которой меняется масштаб, px.</param>
-    /// <param name="shift">Сдвиг по вертикали, px. Всё, что вышло за окно, не видно.</param>
-    public void SetPose(float opacity, float scale, Vector2 origin, float shift = 0f)
+    /// <param name="shift">Сдвиг, px. Всё, что вышло за окно, не видно.</param>
+    public void SetPose(float opacity, float scale, Vector2 origin, Vector2 shift = default)
     {
         if (_visual is null || _pose == (opacity, scale, shift))
         {
@@ -120,7 +120,7 @@ public sealed class CompositionSurface : IDisposable
 
         _pose = (opacity, scale, shift);
         _effect!.SetOpacity(opacity).CheckError();
-        _visual.SetTransform(Matrix3x2.CreateScale(scale, origin) * Matrix3x2.CreateTranslation(0f, shift)).CheckError();
+        _visual.SetTransform(Matrix3x2.CreateScale(scale, origin) * Matrix3x2.CreateTranslation(shift)).CheckError();
         _graphics.Composition.Commit().CheckError();
     }
 

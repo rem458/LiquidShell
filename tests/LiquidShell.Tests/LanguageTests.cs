@@ -45,7 +45,8 @@ public sealed partial class LanguageTests : IDisposable
     {
         var keys = Keys().ToHashSet();
         Assert.True(keys.Count > 500, $"Найдено надписей: {keys.Count}");
-        Assert.All(keys, key => Assert.True(Lang.Words.ContainsKey(key), $"Нет перевода: {key}"));
+        var missing = keys.Where(key => !Lang.Words.ContainsKey(key)).ToList();
+        Assert.True(missing.Count == 0, "Нет перевода:\n" + string.Join('\n', missing));
         Assert.All(Lang.Words.Keys, key => Assert.True(keys.Contains(key) || key == "Ещё", $"Лишний перевод: {key}")); // «Ещё» лежит в константе
     }
 

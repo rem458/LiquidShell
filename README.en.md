@@ -14,20 +14,22 @@ The glass is not a picture and not a plain blur. A shader refracts whatever is r
 
 | | |
 |---|---|
-| **Dock** | Pinned apps and folders, magnification, window previews, notification badges, `Win` + `1…9`. Windows flow into their icon and back out |
-| **Menu bar** | Active app, network, sound, keyboard layout, weather, clock and background apps from the tray |
-| **Island** | Music with lyrics and bars that follow the sound, timer, downloads, microphone, file shelf, sign-in codes, reminders |
-| **Control Center** | Wi-Fi, Bluetooth, theme, Do Not Disturb, brightness, volume of each app, device batteries |
+| **Dock** | Bottom, left or right. Pinned apps and folders, minimized windows as pictures, recent files of each app, magnification, window previews, notification badges, `Win` + `1…9`. Windows flow into their icon and back out, and the icon bounces when an app needs you |
+| **Menu bar** | Clear, with text that adapts to the wallpaper. Active app, network, sound, keyboard layout, weather, clock and background apps from the tray |
+| **Island** | Music with lyrics and bars that follow the sound, timer, downloads, microphone, file shelf, sign-in codes, reminders, event countdown |
+| **Control Center** | Wi-Fi, Bluetooth, theme, Do Not Disturb, brightness, volume of each app, device batteries. Every tile is its own piece of glass that you can move or hide |
 | **Search** `Win` + `S` | Apps, files, math, timers, sites (`yt cats`, `wiki coffee`), tasks in plain words and your own commands: one word opens everything you need for work |
 | **Clipboard** `Win` + `V` | Text, links, colors and pictures by section, full preview, pinning. Drag an item out with the mouse |
 | **Tasks** | Type “dentist tomorrow at 3pm” and the reminder arrives on time. Tasks appear in the calendar |
+| **Notes** `Win` + `Shift` + `N` | Save themselves and show up in search. Add one from there: “note buy a tree” |
 | **Switcher** `Alt` + `Tab` | Live window previews, close a window without opening it, pick by number. Works over games too |
 | **Launchpad** | All apps on one screen, folders, hiding what you don't need |
 | **Focus** | A timer in the island, silence, and everything but the active window dimmed |
-| **Windows** | Overview of all windows, snapping to screen edges, file preview with Space |
-| **Screenshots** | Thumbnail in the corner, markup, text recognition |
+| **Windows** | Overview of all windows, snapping to screen edges, file preview with Space. Window sets put apps and folders back in place with one word |
+| **Screenshots and recording** | Thumbnail in the corner, markup, text recognition. `Win` + `Shift` + `R` records the full screen, a window or an area |
+| **Wallpaper and holidays** | Wallpaper changes from morning to night. Snow, lights and fireworks for New Year. A big clock appears when you step away |
 
-Every part can be turned off in Settings. The standard Windows one then stays in its place. Ready-made styles change the look, and
+Every part can be turned off in Settings. The standard Windows one then stays in its place. Ready-made styles and icon styles change the look, and
 one file moves all your settings to another computer.
 
 <p>
@@ -68,7 +70,7 @@ No tracking, no ads, no account. LiquidShell contacts only these:
 | lrclib.net | lyrics: song title, artist, album and length |
 | api.github.com | the latest version number once a day (can be turned off) |
 
-Clipboard, notifications, sign-in codes and tasks stay on your computer.
+Clipboard, notifications, sign-in codes, tasks, notes and recordings stay on your computer.
 
 “Report a problem” only opens a GitHub page in your browser: you decide what to paste there.
 

@@ -452,7 +452,7 @@ public sealed partial class ShellTests
             Assert.DoesNotContain("Строка 100 ", report);
             Assert.Contains(stage.Shell.Host.AdapterName, report);
 
-            window.OpenSection(6);
+            window.OpenSection(7);
             window.Edit(-1, new UserCommand("Игра", ["https://store.steampowered.com"]));
             window.AddItems([@"C:\Windows\explorer.exe"]);
             Save(window, $"{mode}-настройки-команда");

@@ -27,14 +27,24 @@ public sealed class GenieRenderer : IDisposable
     }
 
     /// <param name="frame">Окно в покое: левый, верхний, правый, нижний край.</param>
-    /// <param name="spot">Значок: левый край, правый край, высота.</param>
+    /// <param name="spot">Значок: начало и конец вдоль края экрана и расстояние поперёк.</param>
+    /// <param name="side">Где значок: 0 — снизу, 1 — справа, 2 — слева.</param>
     /// <param name="progress">0 — окно на месте, 1 — целиком в значке.</param>
-    public void Draw(CompositionSurface surface, WindowPicture picture, Vector4 frame, Vector3 spot, double progress)
+    public void Draw(CompositionSurface surface, WindowPicture picture, Vector4 frame, Vector3 spot, double progress, int side = 0)
     {
+        if (side == 1)
+        {
+            frame = new Vector4(frame.Y, frame.X, frame.W, frame.Z);
+        }
+        else if (side == 2)
+        {
+            (frame, spot.Z) = (new Vector4(frame.Y, -frame.Z, frame.W, -frame.X), -spot.Z);
+        }
+
         var shape = Genie.At(frame.Y, frame.W, spot.Z, progress);
         var context = _graphics.Context;
         context.UpdateSubresource(
-            new Constants(frame, new Vector4(spot, 0f), new Vector4(shape.Bend, shape.Bottom, shape.Shift, shape.Opacity)), _constants);
+            new Constants(frame, new Vector4(spot, side), new Vector4(shape.Bend, shape.Bottom, shape.Shift, shape.Opacity)), _constants);
         context.ClearRenderTargetView(surface.Target, new Color4(0f, 0f, 0f, 0f));
         context.IASetInputLayout(null);
         context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);

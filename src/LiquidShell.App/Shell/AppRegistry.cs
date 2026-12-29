@@ -1,9 +1,11 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
+using LiquidShell.Core.Settings;
 using LiquidShell.Native.Devices;
 using LiquidShell.Native.Shell;
 using LiquidShell.Native.Windows;
+using Vortice.Mathematics;
 
 namespace LiquidShell.App.Shell;
 
@@ -155,14 +157,51 @@ internal sealed class AppRegistry(ShellHost host)
 
     private const float SmallIcon = 30f;
 
+    private readonly Dictionary<(AppIcon Icon, Color4 Color), Pixels> _masks = [];
+    private readonly Dictionary<AppIcon, bool> _darkIcons = [];
+
+    private LookSettings Look => host.Settings.Shell.Look;
+
+    private bool HasOwnArt => host.Settings.Shell.UniformIcons && Look.SystemIcons;
+
     /// <summary>Рисует значок в едином стиле: одинаковая скруглённая плитка для всех программ.</summary>
-    public void DrawIcon(Canvas canvas, InstalledApp app, Box box, float opacity = 1f) =>
-        DrawIcon(canvas, Icon(app.IconFile ?? app.Location), app.Name, box, opacity);
+    public void DrawIcon(Canvas canvas, InstalledApp app, Box box, float opacity = 1f)
+    {
+        if (!HasOwnArt || !IconArt.Draw(canvas, app, TileOf(box), Look.IconStyle, host.Theme, opacity))
+        {
+            DrawIcon(canvas, Icon(app.IconFile ?? app.Location), app.Name, box, opacity);
+        }
+    }
+
+    /// <summary>Папка в том же стиле, что и значки.</summary>
+    public void DrawFolder(Canvas canvas, string path, string name, Box box)
+    {
+        if (HasOwnArt)
+        {
+            IconArt.DrawFolder(canvas, box, Look.IconStyle, host.Theme, IconArt.FolderGlyph(path));
+        }
+        else
+        {
+            DrawIcon(canvas, Icon(path), name, box);
+        }
+    }
+
+    /// <summary>Пустая плитка в стиле значков: на ней рисуют Launchpad и корзина.</summary>
+    /// <returns>Место плитки и цвет знака на ней.</returns>
+    public (Box Tile, Color4 Symbol) DrawPlate(Canvas canvas, Box box, int color)
+    {
+        var plate = IconArt.Plate(host.Settings.Shell.UniformIcons ? Look.IconStyle : IconStyle.Color, host.Theme, color, color);
+        var tile = box.Inset(box.Width * 0.04f, box.Height * 0.04f);
+        IconArt.DrawPlate(canvas, tile, plate);
+        return (tile, plate.Symbol);
+    }
+
+    // Поля вокруг плитки такие же, как у системных значков macOS
+    private Box TileOf(Box box) => host.Settings.Shell.UniformIcons ? box.Inset(box.Width * 0.04f, box.Height * 0.04f) : box;
 
     public void DrawIcon(Canvas canvas, AppIcon? icon, string name, Box box, float opacity = 1f)
     {
-        // Поля вокруг плитки такие же, как у системных значков macOS
-        var tile = host.Settings.Shell.UniformIcons ? box.Inset(box.Width * 0.04f, box.Height * 0.04f) : box;
+        var tile = TileOf(box);
         var radius = tile.Width * TileRadius;
         if (icon is null)
         {
@@ -176,6 +215,12 @@ internal sealed class AppRegistry(ShellHost host)
         {
             canvas.Image(icon.Image, box, opacity);
         }
+        else if (Look.IconStyle is IconStyle.Clear or IconStyle.Tinted)
+        {
+            var plate = IconArt.Plate(Look.IconStyle, host.Theme, 0xF3F3F5, 0xF3F3F5);
+            IconArt.DrawPlate(canvas, tile, plate, opacity);
+            canvas.Image(MaskOf(icon, plate.Symbol), icon.FillsTile ? tile : tile.Inset(tile.Width * 0.13f, tile.Height * 0.13f), opacity);
+        }
         else if (icon.FillsTile || box.Width < SmallIcon)
         {
             // На мелком значке белая плитка съедала бы половину рисунка
@@ -184,10 +229,38 @@ internal sealed class AppRegistry(ShellHost host)
         }
         else
         {
-            canvas.Fill(tile, radius, Theme.Rgb(0xF3F3F5, opacity));
+            // Чёрный рисунок остаётся на светлой плитке и в тёмном стиле
+            var style = Look.IconStyle == IconStyle.Dark && !IsDark(icon) ? IconStyle.Dark : IconStyle.Color;
+            IconArt.DrawPlate(canvas, tile, IconArt.Plate(style, host.Theme, 0xF9F9FB, 0xEDEDF0), opacity);
             canvas.Image(icon.Image, tile.Inset(tile.Width * 0.11f, tile.Height * 0.11f), opacity);
-            canvas.Stroke(tile, radius, Theme.Black(0.08f * opacity));
         }
+    }
+
+    private bool IsDark(AppIcon icon)
+    {
+        if (!_darkIcons.TryGetValue(icon, out var isDark))
+        {
+            _darkIcons[icon] = isDark = IconArt.IsDark(icon.Image);
+        }
+
+        return isDark;
+    }
+
+    private Pixels MaskOf(AppIcon icon, Color4 color)
+    {
+        if (!_masks.TryGetValue((icon, color), out var mask))
+        {
+            // Цвет выделения сменился: рисунки прежнего цвета больше не нужны
+            foreach (var old in _masks.Keys.Where(key => key.Color != color).ToList())
+            {
+                host.Canvas.Forget(_masks[old]);
+                _masks.Remove(old);
+            }
+
+            _masks[(icon, color)] = mask = IconArt.Mask(icon, color);
+        }
+
+        return mask;
     }
 
 

@@ -1,4 +1,5 @@
 using System.Numerics;
+using LiquidShell.Core.Animation;
 using LiquidShell.Core.Settings;
 using LiquidShell.Native.Devices;
 using LiquidShell.Native.Shell;
@@ -7,15 +8,17 @@ using Vortice.Mathematics;
 
 namespace LiquidShell.App.Shell;
 
-/// <summary>Пункт управления: сеть, звук, яркость, тема, проигрыватель и загрузка компьютера.</summary>
-internal sealed class ControlCenter : GlassPanel
+/// <summary>
+/// Пункт управления: сеть, звук, яркость, тема, проигрыватель и загрузка компьютера.
+/// Каждая плитка — отдельное стекло, их порядок и набор выбирает человек.
+/// </summary>
+internal sealed partial class ControlCenter : GlassPanel
 {
-    private const float PanelWidth = 340f;
-    private const float Side = 12f;
-    private const float Gap = 8f;
+    private const float PanelWidth = 328f;
+    private const float Gap = 10f;
     private const float Inner = 12f;
-    private const float CardRadius = 16f;
-    private const float TileHeight = 56f;
+    private const float CardRadius = 20f;
+    private const float TileHeight = 58f;
     private const float MediaHeight = 64f;
     private const float LevelHeight = 56f;
     private const float RowHeight = 32f;
@@ -23,7 +26,6 @@ internal sealed class ControlCenter : GlassPanel
     private const float SessionHeight = 46f;
     private const float DeviceHeight = 28f;
     private const float LoadHeight = 48f;
-    private const float ButtonHeight = 58f;
     private const string PowerButton = "Питание";
     private const string MoreButton = "Ещё";
 
@@ -67,7 +69,13 @@ internal sealed class ControlCenter : GlassPanel
         Watch(1, () => Set(() => _dark = AppearanceService.IsDark));
     }
 
-    protected override GlassPreset Preset => Host.Settings.ControlCenter;
+    protected override GlassPreset Preset => Host.Settings.ControlCenter with
+    {
+        CornerRadius = Math.Min(Host.Settings.ControlCenter.CornerRadius, CardRadius),
+        ShadowOpacity = Host.Settings.ControlCenter.ShadowOpacity * 0.8f,
+    };
+
+    protected override IEnumerable<Box> GlassTiles => _places.Select(place => place.Box).Concat(EditorTiles());
 
     /// <summary>Меню кнопок «Питание» и «Ещё».</summary>
     internal MenuPanel PowerMenu { get; }
@@ -98,6 +106,7 @@ internal sealed class ControlCenter : GlassPanel
             Host.Background(BrightnessService.Get, value => Set(() => _brightness = value));
         }
 
+        EndEditing();
         Place();
         base.Open();
     }
@@ -106,6 +115,7 @@ internal sealed class ControlCenter : GlassPanel
     {
         _timers.ForEach(timer => timer.Enabled = false);
         _brightness = null;
+        EndEditing();
     }
 
     public void Refresh()
@@ -131,100 +141,8 @@ internal sealed class ControlCenter : GlassPanel
 
     private float MixerHeight => _showMixer ? (Math.Max(1, VisibleSessions.Count()) * SessionHeight) + 2f : 0f;
 
-    private float DevicesHeight => _devices.Count == 0 ? 0f : 34f + (_devices.Count * DeviceHeight) + Gap;
-
-    /// <summary>Яркость, громкость и всё, что раскрывается под ними.</summary>
-    private float LevelsHeight => ((_brightness is null ? 1 : 2) * LevelHeight) + 14f + RowHeight + OutputsHeight + RowHeight + MixerHeight + 6f;
 
     private IEnumerable<AudioSession> VisibleSessions => _sessions.Take(6);
-
-    private void Place()
-    {
-        var height = Side + (2f * (TileHeight + Gap)) + (_media is null ? 0f : MediaHeight + Gap) + LevelsHeight + Gap + DevicesHeight
-            + LoadHeight + Gap + ButtonHeight + Side;
-        SetArea(new Box(Host.ScreenWidth - PanelWidth - 10f, TopBar.Height + 8f, PanelWidth, height));
-    }
-
-    protected override void Draw(Canvas canvas)
-    {
-        var width = PanelWidth - (2 * Side);
-        var y = Side;
-        DrawSwitches(canvas, y, (width - Gap) / 2f);
-        y += 2f * (TileHeight + Gap);
-        if (_media is { } media)
-        {
-            DrawMedia(canvas, media, Card(canvas, Side, y, width, MediaHeight));
-            y += MediaHeight + Gap;
-        }
-
-        DrawLevels(canvas, Card(canvas, Side, y, width, LevelsHeight));
-        y += LevelsHeight + Gap;
-        if (_devices.Count > 0)
-        {
-            DrawDevices(canvas, Card(canvas, Side, y, width, DevicesHeight - Gap));
-            y += DevicesHeight;
-        }
-
-        DrawLoad(canvas, Card(canvas, Side, y, width, LoadHeight));
-        DrawButtons(canvas, y + LoadHeight + Gap, width);
-    }
-
-    private Box Card(Canvas canvas, float x, float y, float width, float height)
-    {
-        var box = new Box(x, y, width, height);
-        canvas.Fill(box, CardRadius, Theme.Control);
-        return box;
-    }
-
-    private void Header(Canvas canvas, Box card, string text) =>
-        canvas.Text(text, new Box(card.X + Inner, card.Y + 8f, card.Width - (2 * Inner), 18f), 12f, Theme.Text, FontWeight.SemiBold);
-
-    /// <summary>Четыре главных переключателя, каждый на своей плитке.</summary>
-    private void DrawSwitches(Canvas canvas, float top, float width)
-    {
-        var index = 0;
-        var network = _shell.Network;
-        var isWired = network.Kind == NetworkKind.Ethernet || !_wifi.Exists;
-        Switch(
-            isWired ? Tr("Сеть") : "Wi-Fi", network.Kind == NetworkKind.None && _wifi is { Exists: true, IsOn: false } ? Tr("Выключен") : network.Name,
-            TopBar.NetworkGlyph(network), isWired ? network.Kind != NetworkKind.None : _wifi.IsOn,
-            isWired ? null : () => SetRadio(bluetooth: false, !_wifi.IsOn), "ms-settings:network");
-        Switch(
-            "Bluetooth", !_bluetooth.Exists ? Tr("Нет модуля") : _bluetooth.IsOn ? Tr("Включён") : Tr("Выключен"), Glyphs.Bluetooth, _bluetooth.IsOn,
-            _bluetooth.Exists ? () => SetRadio(bluetooth: true, !_bluetooth.IsOn) : null, "ms-settings:bluetooth");
-        Switch(Tr("Тёмная тема"), _dark ? Tr("Включена") : Tr("Выключена"), Glyphs.Moon, _dark, () =>
-        {
-            _dark = !_dark;
-            var dark = _dark;
-            Host.Background(() => AppearanceService.SetDark(dark));
-        }, "ms-settings:personalization-colors", whole: true);
-        Switch(
-            Tr("Не беспокоить"), _shell.IsQuiet ? Tr("Включено") : Tr("Выключено"), Glyphs.Focus, _shell.IsQuiet, () => _shell.SetQuiet(!_shell.IsQuiet),
-            "ms-settings:notifications", whole: true);
-
-        void Switch(string title, string state, string glyph, bool on, Action? toggle, string settings, bool whole = false)
-        {
-            var key = title + "…";
-            var tile = new Box(Side + (index % 2 * (width + Gap)), top + (index / 2 * (TileHeight + Gap)), width, TileHeight);
-            canvas.Fill(tile, CardRadius, Equals(Hover, key) || (whole && Equals(Hover, title)) ? Theme.ControlStrong : Theme.Control);
-            var icon = Box.Centered(tile.X + Inner + 16f, tile.CenterY, 32f, 32f);
-            canvas.Circle(icon.CenterX, icon.CenterY, 16f, on ? Theme.Accent : Theme.ControlStrong);
-            canvas.Glyph(glyph, icon, 14f, on ? Theme.OnAccent : Theme.Text);
-            var x = icon.Right + 9f;
-            canvas.Text(title, new Box(x, tile.Y + 11f, tile.Right - x - 6f, 18f), 12.5f, Theme.Text, FontWeight.SemiBold);
-            canvas.Text(state, new Box(x, tile.Y + 28f, tile.Right - x - 6f, 16f), 11.5f, Theme.Secondary);
-
-            // У сети и Bluetooth кружок переключает, а подпись ведёт к выбору сети или устройства.
-            // Где выбирать нечего, переключает вся плитка, а параметры Windows открывает правая кнопка
-            Zone(tile, key, whole ? toggle : () => OpenSettings(settings), secondary: () => OpenSettings(settings));
-            if (toggle is not null)
-            {
-                Zone(icon.Inset(-6f, -6f), title, toggle);
-            }
-
-            index++;
-        }
-    }
 
     private void SetRadio(bool bluetooth, bool on)
     {
@@ -281,25 +199,35 @@ internal sealed class ControlCenter : GlassPanel
         }
     }
 
-    /// <summary>Яркость и громкость. Устройство вывода и громкость программ раскрываются здесь же.</summary>
-    private void DrawLevels(Canvas canvas, Box card)
+    /// <summary>Подпись, значение и ползунок.</summary>
+    private void DrawLevel(
+        Canvas canvas, Box card, string title, string state, string key, float value, string glyph, Action<float> changed, Action? glyphClick = null)
     {
-        var y = card.Y + 4f;
-        if (_brightness is { } brightness)
+        var line = new Box(card.X + Inner, card.Y + 10f, card.Width - (2 * Inner), 18f);
+        canvas.Text(title, line, 12f, Theme.Text, FontWeight.SemiBold);
+        canvas.Text(state, line, 11.5f, Theme.Secondary, align: Align.Right);
+        Slider(canvas, line with { Y = card.Y + 32f, Height = 22f }, key, value, glyph, changed, glyphClick);
+    }
+
+    private void DrawDisplay(Canvas canvas, Box card)
+    {
+        var brightness = _brightness ?? 0f;
+        DrawLevel(canvas, card, Tr("Дисплей"), Lang.Percent(brightness), "яркость", brightness, Glyphs.Brightness, value =>
         {
-            Level(Tr("Дисплей"), Lang.Percent(brightness), "яркость", brightness, Glyphs.Brightness, value =>
-            {
-                _brightness = value;
-                _brightnessSender.Send(value);
-            });
-        }
+            _brightness = value;
+            _brightnessSender.Send(value);
+        });
+    }
 
+    /// <summary>Громкость. Устройство вывода и громкость программ раскрываются здесь же.</summary>
+    private void DrawSound(Canvas canvas, Box card)
+    {
         var audio = _shell.Audio;
-        Level(
-            Tr("Звук"), audio.Muted ? Tr("выключен") : Lang.Percent(audio.Volume), "громкость", audio.Muted ? 0f : audio.Volume, TopBar.VolumeGlyph(audio),
-            _shell.SetVolume, _shell.ToggleMuted);
+        DrawLevel(
+            canvas, card, Tr("Звук"), audio.Muted ? Tr("выключен") : Lang.Percent(audio.Volume), "громкость", audio.Muted ? 0f : audio.Volume,
+            TopBar.VolumeGlyph(audio), _shell.SetVolume, _shell.ToggleMuted);
 
-        y += 7f;
+        var y = card.Y + LevelHeight + 11f;
         canvas.Fill(new Box(card.X + Inner, y, card.Width - (2 * Inner), 1f), 0f, Theme.Separator);
         y += 3f;
         Expander("выход", Tr("Вывод"), audio.DeviceName, _showOutputs, () => _showOutputs = !_showOutputs);
@@ -313,15 +241,6 @@ internal sealed class ControlCenter : GlassPanel
         if (_showMixer)
         {
             DrawMixer(canvas, card, y);
-        }
-
-        void Level(string title, string state, string key, float value, string glyph, Action<float> changed, Action? glyphClick = null)
-        {
-            var line = new Box(card.X + Inner, y + 6f, card.Width - (2 * Inner), 18f);
-            canvas.Text(title, line, 12f, Theme.Text, FontWeight.SemiBold);
-            canvas.Text(state, line, 11.5f, Theme.Secondary, align: Align.Right);
-            Slider(canvas, line with { Y = y + 28f, Height = 22f }, key, value, glyph, changed, glyphClick);
-            y += LevelHeight;
         }
 
         void Expander(string key, string title, string value, bool open, Action toggle)
@@ -436,39 +355,6 @@ internal sealed class ControlCenter : GlassPanel
         }
     }
 
-    /// <summary>Действия на каждый день — плитками, остальные — в меню «Ещё»: четыре подписи читаются с одного взгляда, восемь — нет.</summary>
-    private void DrawButtons(Canvas canvas, float y, float width)
-    {
-        (string Glyph, string Text, Action<Box> Click)[] buttons =
-        [
-            (Glyphs.Camera, Tr("Снимок"), _ => Leave(() => Keyboard.Press(Keyboard.Windows, Keyboard.Shift, (byte)'S'))),
-            (Glyphs.Lock, Tr("Блокировка"), _ => Leave(ShellController.LockScreen)),
-
-            // Панель остаётся: второй щелчок, уже в меню, служит подтверждением
-            (Glyphs.Power, Tr(PowerButton), box => ShowMenu(_shell.PowerEntries(), box)),
-            (Glyphs.More, Tr(MoreButton), box => ShowMenu(MoreEntries(), box)),
-        ];
-        var size = (width - (3 * Gap)) / 4f;
-        for (var i = 0; i < buttons.Length; i++)
-        {
-            var (glyph, text, click) = buttons[i];
-            var box = new Box(Side + (i * (size + Gap)), y, size, ButtonHeight);
-            canvas.Fill(box, CardRadius, Equals(Hover, text) ? Theme.ControlStrong : Theme.Control);
-            canvas.Glyph(glyph, box with { Height = 38f }, 17f, Theme.Text);
-            canvas.Text(text, new Box(box.X, box.Y + 35f, box.Width, 16f), 11f, Theme.Secondary, align: Align.Center);
-            Zone(box, text, () => click(box));
-        }
-
-        void Leave(Action action)
-        {
-            _shell.Popups.CloseAll();
-            action();
-        }
-
-        void ShowMenu(IReadOnlyList<MenuEntry> entries, Box box) =>
-            PowerMenu.ToggleOver(entries, Area.X + box.X, Area.Y + box.Y - 6f, above: true);
-    }
-
     /// <summary>Всё в этом меню срабатывает сразу; окно параметров открывают только пункты с многоточием.</summary>
     internal MenuEntry[] MoreEntries()
     {
@@ -496,6 +382,7 @@ internal sealed class ControlCenter : GlassPanel
                 ],
             },
             MenuEntry.Separator,
+            new(Tr("Изменить плитки…"), Edit),
             new(Tr("Настройки LiquidShell…"), _shell.OpenSettings),
         ];
 

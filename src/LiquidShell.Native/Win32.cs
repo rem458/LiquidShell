@@ -188,6 +188,9 @@ public static unsafe partial class Win32
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool ShowWindowAsync(nint window, int command);
 
+    [LibraryImport("user32.dll")]
+    public static partial nint SetCursor(nint cursor);
+
     [LibraryImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);

@@ -153,17 +153,29 @@ public static unsafe class TaskbarController
     }
 }
 
+/// <summary>Края экрана; номера — те, что ждёт Windows.</summary>
+public enum ScreenEdge
+{
+    Left,
+    Top,
+    Right,
+    Bottom,
+}
+
 /// <summary>
 /// Место у края экрана, которое не занимают развёрнутые окна. Windows освобождает
 /// его сама, когда окно-владелец исчезает.
 /// </summary>
-public sealed unsafe class ReservedEdge(nint window, bool top) : IDisposable
+public sealed unsafe class ReservedEdge(nint window, ScreenEdge edge) : IDisposable
 {
     private const uint New = 0;
     private const uint Remove = 1;
     private const uint QueryPosition = 2;
     private const uint SetPosition = 3;
     private bool _registered;
+
+    /// <summary>Край экрана. Новый начинает действовать со следующего <see cref="Reserve"/>.</summary>
+    public ScreenEdge Edge { get; set; } = edge;
 
     /// <param name="screen">Границы монитора.</param>
     /// <param name="thickness">Толщина полосы, px; 0 — освободить место.</param>
@@ -182,19 +194,12 @@ public sealed unsafe class ReservedEdge(nint window, bool top) : IDisposable
             _registered = true;
         }
 
-        data.Edge = top ? 1u : 3u;
+        data.Edge = (uint)Edge;
         data.Bounds = Strip(screen, thickness);
         Win32.SHAppBarMessage(QueryPosition, ref data);
 
         // Проводник мог сдвинуть полосу из-за других панелей: восстанавливаем толщину
-        if (top)
-        {
-            data.Bounds.Bottom = data.Bounds.Top + thickness;
-        }
-        else
-        {
-            data.Bounds.Top = data.Bounds.Bottom - thickness;
-        }
+        data.Bounds = Strip(data.Bounds, thickness);
 
         Win32.SHAppBarMessage(SetPosition, ref data);
     }
@@ -204,10 +209,10 @@ public sealed unsafe class ReservedEdge(nint window, bool top) : IDisposable
 
     private NativeRect Strip(NativeRect screen, int thickness) => new()
     {
-        Left = screen.Left,
-        Right = screen.Right,
-        Top = top ? screen.Top : screen.Bottom - thickness,
-        Bottom = top ? screen.Top + thickness : screen.Bottom,
+        Left = Edge == ScreenEdge.Right ? screen.Right - thickness : screen.Left,
+        Right = Edge == ScreenEdge.Left ? screen.Left + thickness : screen.Right,
+        Top = Edge == ScreenEdge.Bottom ? screen.Bottom - thickness : screen.Top,
+        Bottom = Edge == ScreenEdge.Top ? screen.Top + thickness : screen.Bottom,
     };
 
     private Win32.AppBarData Create() => new() { Size = (uint)sizeof(Win32.AppBarData), Window = window };

@@ -21,9 +21,10 @@ namespace LiquidShell.Rendering.Glass;
 /// <param name="Overlay">Цвет темы (RGB) и его плотность от 0 до 1.</param>
 /// <param name="OffsetY">Насколько центр панели ниже центра окна, физические пиксели.</param>
 /// <param name="Ceiling">Предельная светлота панели от 0 до 1; 0 — без ограничения.</param>
+/// <param name="Parts">Отдельные плитки вместо сплошной панели: места относительно её левого верхнего угла, физические пиксели.</param>
 public readonly record struct GlassFrame(
     GlassPreset Preset, int WindowX, int WindowY, int PanelWidth, int PanelHeight, float Scale, Vector2 Light,
-    Vector4 Overlay = default, float Ceiling = 0f, int OffsetY = 0);
+    Vector4 Overlay = default, float Ceiling = 0f, int OffsetY = 0, IReadOnlyList<Rect>? Parts = null);
 
 /// <summary>Изображение, которое находится под стеклом.</summary>
 /// <param name="View">Текстура.</param>
@@ -48,6 +49,7 @@ public sealed class GlassRenderer : IDisposable
     private readonly ID3D11PixelShader _gaussian;
     private readonly ID3D11PixelShader _glass;
     private readonly ID3D11SamplerState _sampler;
+    private readonly ID3D11BlendState _brightest;
     private readonly ID3D11Buffer _blurBuffer;
     private readonly ID3D11Buffer _glassBuffer;
     private readonly RenderTexture?[] _levels = new RenderTexture?[GlassGeometry.MaxDownsamples + 1];
@@ -72,6 +74,12 @@ public sealed class GlassRenderer : IDisposable
         _glass = device.CreatePixelShader(GraphicsDevice.LoadShader("GlassPS"));
         _sampler = device.CreateSamplerState(new SamplerDescription(
             Filter.MinMagMipLinear, TextureAddressMode.Clamp, TextureAddressMode.Clamp, TextureAddressMode.Clamp));
+
+        // Соседние плитки не складывают тени и не затемняют друг друга: в каждой точке остаётся большее значение
+        var blend = new BlendDescription(Blend.One, Blend.One);
+        blend.RenderTarget[0].BlendOperation = BlendOperation.Max;
+        blend.RenderTarget[0].BlendOperationAlpha = BlendOperation.Max;
+        _brightest = device.CreateBlendState(blend);
         _blurBuffer = CreateBuffer<BlurConstants>(device);
         _glassBuffer = CreateBuffer<GlassConstants>(device);
     }
@@ -127,19 +135,12 @@ public sealed class GlassRenderer : IDisposable
         context.ClearRenderTargetView(target, new Color4(0f, 0f, 0f, 0f));
         var blurred = _plan.IsEmpty ? scene : BlurScene(scene);
 
-        var (radius, exponent) = GlassGeometry.Corner(
-            frame.Preset.CornerRadius * frame.Scale,
-            Math.Min(frame.PanelWidth, frame.PanelHeight) / 2f,
-            frame.Preset.CornerSmoothing);
         var preset = frame.Preset;
+        var center = new Vector2(width / 2f, (height / 2f) + frame.OffsetY);
         var constants = new GlassConstants
         {
-            PanelSize = new Vector2(frame.PanelWidth, frame.PanelHeight),
             SceneSize = new Vector2(area.Width, area.Height),
-            PanelCenter = new Vector2(width / 2f, (height / 2f) + frame.OffsetY),
             SceneOffset = new Vector2(frame.WindowX - area.Left, frame.WindowY - area.Top),
-            CornerRadius = radius,
-            CornerExponent = exponent,
             BevelDepth = preset.BevelDepth * frame.Scale,
             Scale = frame.Scale,
             Refraction = preset.Refraction,
@@ -160,13 +161,49 @@ public sealed class GlassRenderer : IDisposable
             Overlay = frame.Overlay,
             Ceiling = frame.Ceiling,
         };
-        context.UpdateSubresource(constants, _glassBuffer);
         context.PSSetConstantBuffer(0, _glassBuffer);
         context.PSSetShader(_glass);
         context.PSSetShaderResource(1, blurred.View);
-        Draw(scene.View, target, width, height);
+        if (frame.Parts is null)
+        {
+            SetPanel(new Vector2(frame.PanelWidth, frame.PanelHeight), center, frame);
+            Draw(scene.View, target, width, height);
+        }
+        else
+        {
+            var corner = center - (new Vector2(frame.PanelWidth, frame.PanelHeight) / 2f);
+            var padding = MathF.Ceiling(GlassGeometry.ShadowPadding(preset) * frame.Scale);
+            context.OMSetBlendState(_brightest);
+            foreach (var part in frame.Parts)
+            {
+                SetPanel(new Vector2(part.Width, part.Height), corner + new Vector2(part.X + (part.Width / 2f), part.Y + (part.Height / 2f)), frame);
+
+                // Плитка рисуется только на своём месте вместе с тенью, а не на всей панели
+                var (left, top) = (MathF.Max(0f, MathF.Floor(corner.X + part.X - padding)), MathF.Max(0f, MathF.Floor(corner.Y + part.Y - padding)));
+                var right = MathF.Min(width, MathF.Ceiling(corner.X + part.X + part.Width + padding));
+                var bottom = MathF.Min(height, MathF.Ceiling(corner.Y + part.Y + part.Height + padding));
+                if (right > left && bottom > top)
+                {
+                    Draw(scene.View, target, right - left, bottom - top, left, top);
+                }
+            }
+
+            context.OMSetBlendState(null);
+        }
+
         context.PSSetShaderResource(1, null!);
         return true;
+
+        void SetPanel(Vector2 size, Vector2 middle, in GlassFrame frame)
+        {
+            var (radius, exponent) = GlassGeometry.Corner(
+                frame.Preset.CornerRadius * frame.Scale, Math.Min(size.X, size.Y) / 2f, frame.Preset.CornerSmoothing);
+            constants.PanelSize = size;
+            constants.PanelCenter = middle;
+            constants.CornerRadius = radius;
+            constants.CornerExponent = exponent;
+            context.UpdateSubresource(constants, _glassBuffer);
+        }
     }
 
     /// <summary>Сравнивает вырезанный фон с прошлым на видеокарте.</summary>
@@ -261,11 +298,11 @@ public sealed class GlassRenderer : IDisposable
         _graphics.Context.PSSetConstantBuffer(0, _blurBuffer);
     }
 
-    private void Draw(ID3D11ShaderResourceView source, ID3D11RenderTargetView target, uint width, uint height)
+    private void Draw(ID3D11ShaderResourceView source, ID3D11RenderTargetView target, float width, float height, float left = 0f, float top = 0f)
     {
         var context = _graphics.Context;
         context.OMSetRenderTargets(target);
-        context.RSSetViewport(0, 0, width, height);
+        context.RSSetViewport(left, top, width, height);
         context.PSSetShaderResource(0, source);
         context.Draw(3, 0);
 
@@ -290,6 +327,7 @@ public sealed class GlassRenderer : IDisposable
 
         _glassBuffer.Dispose();
         _blurBuffer.Dispose();
+        _brightest.Dispose();
         _sampler.Dispose();
         _glass.Dispose();
         _gaussian.Dispose();

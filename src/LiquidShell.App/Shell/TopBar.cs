@@ -1,4 +1,5 @@
 using System.Globalization;
+using LiquidShell.Core.Imaging;
 using LiquidShell.Core.Settings;
 using LiquidShell.Native;
 using LiquidShell.Native.Devices;
@@ -34,6 +35,7 @@ internal sealed class TopBar : GlassPanel
     private string _layout = "";
     private BatteryState? _battery;
     private bool _hasPlayer;
+    private bool _drawsRight;
     private float _freeLeft;
     private Box _tray;
 
@@ -41,7 +43,7 @@ internal sealed class TopBar : GlassPanel
         : base(shell.Host, "LiquidShell.Bar")
     {
         _shell = shell;
-        _edge = new ReservedEdge(Window.Input, top: true);
+        _edge = new ReservedEdge(Window.Input, ScreenEdge.Top);
         _menu = new MenuPanel(Host, shell.Popups);
         shell.Popups.Changed += Invalidate;
         Host.Every(0.5, Tick);
@@ -50,6 +52,15 @@ internal sealed class TopBar : GlassPanel
         Window.WatchDrag();
         Place();
     }
+
+    /// <summary>Подложки нет: видны обои, а текст берёт цвет, который на них читается.</summary>
+    private bool IsClear => Host.Settings.Shell.Lively.ClearMenuBar && Host.BarTones is not null;
+
+    private BarTone Tone => _drawsRight ? Host.BarTones!.Value.Right : Host.BarTones!.Value.Left;
+
+    protected override bool HasGlass => !IsClear;
+
+    protected override Theme Theme => IsClear ? (Tone.IsLight ? Theme.Light : Theme.Dark) with { Accent = Host.Theme.Accent } : Host.Theme;
 
     protected override GlassPreset Preset => Host.Settings.TopBar;
 
@@ -128,7 +139,22 @@ internal sealed class TopBar : GlassPanel
     {
         // Щелчок по пустому месту закрывает открытое меню
         Zone(new Box(0f, 0f, Area.Width, Height), "фон", _shell.Popups.CloseAll);
-        canvas.Fill(new Box(0f, Height - 1f, Area.Width, 1f), 0f, Theme.Separator);
+        if (!IsClear)
+        {
+            canvas.Fill(new Box(0f, Height - 1f, Area.Width, 1f), 0f, Theme.Separator);
+        }
+        else
+        {
+            // Слева и справа обои бывают разные, поэтому и цвет текста у каждой стороны свой
+            foreach (var right in (bool[])[true, false])
+            {
+                _drawsRight = right;
+                if (Tone.Scrim is > 0f and var scrim)
+                {
+                    canvas.Shade(right ? Area.Width : 0f, 0f, Area.Width * 0.36f, Height * 1.15f, Theme.IsDark ? Theme.Black(scrim) : Theme.White(scrim));
+                }
+            }
+        }
 
         var x = 12f;
         var logo = new Box(x - 4f, 3f, 30f, 24f);
@@ -145,7 +171,9 @@ internal sealed class TopBar : GlassPanel
             x = Title(canvas, title, x, i, FontWeight.Normal, entries);
         }
 
+        _drawsRight = true;
         DrawStatus(canvas, x);
+        _drawsRight = false;
         if (Math.Abs(_freeLeft - x) > 0.5f)
         {
             _freeLeft = x;
@@ -238,6 +266,17 @@ internal sealed class TopBar : GlassPanel
                     _shell.OpenSettings(); // города ещё нет: ввести его можно только там
                 }
             });
+        }
+
+        if (_shell.Recording is { IsOn: true } && !Host.Settings.Shell.Island.Enabled)
+        {
+            var time = _shell.Recording.Time;
+            right = Status("запись", canvas.Measure(new string('0', time.Length), TextSize, FontWeight.SemiBold) + 34f, box =>
+            {
+                var red = Theme.Rgb(Theme.IsDark ? 0xFF453A : 0xD70015);
+                canvas.Glyph(Glyphs.Stop, new Box(box.X + 7f, box.Y, 18f, box.Height), 12f, red);
+                canvas.Text(time, new Box(box.X + 29f, box.Y, box.Width - 29f, box.Height), TextSize, red, FontWeight.SemiBold);
+            }, _shell.Recording.Stop);
         }
 
         if (_shell.Timers.Any && !_shell.Island.TakesTimer)
@@ -429,20 +468,39 @@ internal sealed class TopBar : GlassPanel
         _ => Glyphs.Wifi,
     };
 
-    private IReadOnlyList<MenuEntry> SystemEntries() =>
-    [
-        new(Tr("Настройки LiquidShell…"), _shell.OpenSettings),
-        new(Tr("Параметры Windows…"), () => _shell.Launch("ms-settings:")),
-        MenuEntry.Separator,
-        new(Tr("Диспетчер задач"), () => _shell.Launch("taskmgr.exe")) { Shortcut = "Ctrl+Shift+Esc" },
-        new(Tr("Проводник"), () => _shell.Launch("explorer.exe")),
-        new(Tr("Пипетка"), _shell.PickColor) { Shortcut = Host.Settings.Shell.ColorPicker ? "Win+Shift+C" : "" },
-        MenuEntry.Separator,
-        new(Tr("Заблокировать экран"), ShellController.LockScreen) { Shortcut = "Win+L" },
-        new(Tr("Выключение")) { Children = _shell.PowerEntries },
-        MenuEntry.Separator,
-        new(Tr("Вернуть обычный вид Windows и выйти"), _shell.Quit) { Shortcut = "Ctrl+Alt+Shift+R" },
-    ];
+    private IReadOnlyList<MenuEntry> SystemEntries()
+    {
+        _shell.SystemMenu.Recent.Refresh();
+        return
+        [
+            new(Tr("Об этом компьютере"), _shell.About.Show),
+            MenuEntry.Separator,
+            new(Tr("Настройки LiquidShell…"), _shell.OpenSettings),
+            new(Tr("Параметры Windows…"), () => _shell.Launch("ms-settings:")),
+            MenuEntry.Separator,
+            new(Tr("Диспетчер задач"), () => _shell.Launch("taskmgr.exe")) { Shortcut = "Ctrl+Shift+Esc" },
+            new(Tr("Завершить принудительно")) { Children = _shell.SystemMenu.QuitEntries },
+            new(Tr("Проводник"), () => _shell.Launch("explorer.exe")),
+            new(Tr("Недавние файлы")) { Children = _shell.SystemMenu.RecentEntries },
+            MenuEntry.Separator,
+            new(_shell.Recording.IsOn ? Tr("Закончить запись") : Tr("Записать экран"), _shell.Recording.Toggle) { Shortcut = Host.Settings.Shell.Lively.RecordKey ? "Win+Shift+R" : "" },
+            new(Tr("Пипетка"), _shell.PickColor) { Shortcut = Host.Settings.Shell.ColorPicker ? "Win+Shift+C" : "" },
+            new(Tr("Заметки"), _shell.Notes.Open) { Shortcut = Host.Settings.Shell.Lively.NotesKey ? "Win+Shift+N" : "" },
+            new(Tr("Наборы окон")) { Children = _shell.WindowSets.Entries },
+            .. HolidayEntries(),
+            MenuEntry.Separator,
+            new(Tr("Показать заставку"), _shell.ClockScreen.Open),
+            new(Tr("Заблокировать экран"), ShellController.LockScreen) { Shortcut = "Win+L" },
+            new(Tr("Выключение")) { Children = _shell.PowerEntries },
+            MenuEntry.Separator,
+            new(Tr("Вернуть обычный вид Windows и выйти"), _shell.Quit) { Shortcut = "Ctrl+Alt+Shift+R" },
+        ];
+    }
+
+    /// <summary>Кнопка оформления нужна в праздники или пока оно включено.</summary>
+    private MenuEntry[] HolidayEntries() => _shell.Festive.IsOn || Core.Festive.Holidays.IsSeason(DateTime.Now)
+        ? [new(Tr("Новогоднее оформление"), _shell.Festive.Toggle) { Checked = _shell.Festive.IsOn }]
+        : [];
 
     private IReadOnlyList<MenuEntry> QuietEntries() =>
     [

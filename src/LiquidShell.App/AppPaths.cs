@@ -47,6 +47,15 @@ internal static class AppPaths
     /// <summary>Дела и события.</summary>
     public static string Agenda => Path.Combine(Data, "agenda.json");
 
+    /// <summary>Быстрые заметки.</summary>
+    public static string Notes => Path.Combine(Data, "notes.json");
+
+    /// <summary>Наборы окон.</summary>
+    public static string WindowSets => Path.Combine(Data, "window-sets.json");
+
+    /// <summary>Нарисованные программой обои для частей суток.</summary>
+    public static string Wallpapers => Path.Combine(Data, "wallpapers");
+
     /// <summary>Когда программу перезапускали после сбоев.</summary>
     public static string Restarts => Path.Combine(Data, "restarts.txt");
 

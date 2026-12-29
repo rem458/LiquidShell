@@ -89,15 +89,7 @@ public sealed partial class VideoSurface : IDisposable
             ReleaseGraphics();
             RenderTexture.Ensure(ref _texture, graphics.Device, (uint)width, (uint)height);
             using var surface = _texture!.Texture.QueryInterface<IDXGISurface>();
-            Marshal.ThrowExceptionForHR(CreateDirect3D11SurfaceFromDXGISurface(surface.NativePointer, out var pointer));
-            try
-            {
-                _target = MarshalInterface<IDirect3DSurface>.FromAbi(pointer);
-            }
-            finally
-            {
-                Marshal.Release(pointer);
-            }
+            _target = Wrap(surface);
         }
 
         _player.CopyFrameToVideoSurface(_target);
@@ -126,6 +118,20 @@ public sealed partial class VideoSurface : IDisposable
         _player.Dispose();
         _source.Dispose();
         ReleaseGraphics();
+    }
+
+    /// <summary>Поверхность в виде, понятном проигрывателю и кодировщику Windows.</summary>
+    internal static IDirect3DSurface Wrap(IDXGISurface surface)
+    {
+        Marshal.ThrowExceptionForHR(CreateDirect3D11SurfaceFromDXGISurface(surface.NativePointer, out var pointer));
+        try
+        {
+            return MarshalInterface<IDirect3DSurface>.FromAbi(pointer);
+        }
+        finally
+        {
+            Marshal.Release(pointer);
+        }
     }
 
     [LibraryImport("d3d11.dll")]

@@ -53,11 +53,22 @@ internal static class Wallpaper
         return pixels;
     }
 
+    /// <summary>Меняется вместе с обоями: файл и время его записи.</summary>
+    public static string Stamp()
+    {
+        var path = CurrentPath();
+        return path.Length == 0 ? "" : $"{path}|{File.GetLastWriteTimeUtc(path).Ticks}"; // у пропавшего файла время просто постоянное
+    }
+
     private static unsafe string CurrentPath()
     {
         const uint getWallpaper = 0x0073;
         const int capacity = 520;
         var path = stackalloc char[capacity];
-        return Win32.SystemParametersInfo(getWallpaper, capacity, path, 0) ? new string(path) : "";
+        var file = Win32.SystemParametersInfo(getWallpaper, capacity, path, 0) ? new string(path) : "";
+
+        // У мониторов разные обои: в общем файле лежат прошлые, а нынешние — в отдельных, начиная с нуля
+        var first = Path.Combine(Path.GetDirectoryName(file) ?? "", "Transcoded_000");
+        return Path.GetFileName(file).Equals("TranscodedWallpaper", StringComparison.OrdinalIgnoreCase) && File.Exists(first) ? first : file;
     }
 }

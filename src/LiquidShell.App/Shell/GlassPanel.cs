@@ -5,6 +5,7 @@ using LiquidShell.Native;
 using LiquidShell.Rendering.Capture;
 using LiquidShell.Rendering.Composition;
 using LiquidShell.Rendering.Glass;
+using Vortice.Mathematics;
 
 namespace LiquidShell.App.Shell;
 
@@ -59,6 +60,9 @@ internal abstract class GlassPanel : IDisposable
 
     protected virtual Theme Theme => Host.Theme;
 
+    /// <summary>Рисовать стекло. Без него у панели остаётся прозрачный холст.</summary>
+    protected virtual bool HasGlass => true;
+
     /// <summary>Внешний вид стекла.</summary>
     protected abstract GlassPreset Preset { get; }
 
@@ -67,6 +71,9 @@ internal abstract class GlassPanel : IDisposable
 
     /// <summary>Размер самого стекла, если он меньше области панели. Стекло стоит по центру.</summary>
     protected virtual Vector2 GlassSize => new(_area.Width, _area.Height);
+
+    /// <summary>Отдельные стеклянные плитки вместо сплошной панели: места на панели, логические пиксели.</summary>
+    protected virtual IEnumerable<Box>? GlassTiles => null;
 
     /// <summary>Насколько стекло ниже центра области, логические пиксели.</summary>
     protected virtual float GlassOffset => 0f;
@@ -86,13 +93,17 @@ internal abstract class GlassPanel : IDisposable
     /// </summary>
     protected virtual float RetreatDistance => 0f;
 
+    /// <summary>Куда панель уходит: вниз, вверх или вбок.</summary>
+    protected virtual Vector2 RetreatDirection => Vector2.UnitY;
+
     /// <summary>
     /// Панель лежит на рабочем столе под окнами. Стекло такой панели показывает только обои:
     /// окна над ней отражаться в ней не должны.
     /// </summary>
     protected virtual bool OnDesktop => false;
 
-    public bool ShowsWallpaper => OnDesktop;
+    /// <summary>В стекле видны обои, а не окна.</summary>
+    public virtual bool ShowsWallpaper => OnDesktop;
 
     /// <summary>Панель нужна и поверх полноэкранной программы.</summary>
     public virtual bool WorksInGames => false;
@@ -335,7 +346,7 @@ internal abstract class GlassPanel : IDisposable
             var padding = (Window.Bounds.Width - Window.Panel.Width) / 2f;
             var origin = new Vector2(padding) + (EntranceOrigin * new Vector2(Window.Panel.Width, Window.Panel.Height));
             _surface.SetPose(value, EntranceScale + ((1f - EntranceScale) * value), origin,
-                (float)_retreat.Value * RetreatDistance * Host.Scale);
+                RetreatDirection * ((float)_retreat.Value * RetreatDistance * Host.Scale));
         }
 
         return animating;
@@ -346,7 +357,7 @@ internal abstract class GlassPanel : IDisposable
     {
         get
         {
-            if (!_shown || IsConcealed)
+            if (!_shown || IsConcealed || !HasGlass)
             {
                 return null;
             }
@@ -359,7 +370,7 @@ internal abstract class GlassPanel : IDisposable
     /// <param name="scene">Живой фон; null, если фон неподвижен.</param>
     public bool Render(in Backdrop backdrop, WindowScene? scene)
     {
-        if (SceneArea is not { } area || (!_dirty && scene?.WasTouched(area) != true))
+        if (HasGlass ? SceneArea is not { } area || (!_dirty && scene?.WasTouched(area) != true) : !NeedsDrawing)
         {
             return false;
         }
@@ -382,8 +393,11 @@ internal abstract class GlassPanel : IDisposable
         var bounds = Window.Bounds;
         var (width, height) = ((uint)bounds.Width, (uint)bounds.Height);
         surface.Resize(width, height);
-        _glass ??= new GlassRenderer(Host.Graphics);
-        if (!_glass.Render(surface.Target, width, height, backdrop, CreateFrame(), _dirty))
+        if (!HasGlass)
+        {
+            Host.Graphics.Context.ClearRenderTargetView(surface.Target, default);
+        }
+        else if (!(_glass ??= new GlassRenderer(Host.Graphics)).Render(surface.Target, width, height, backdrop, CreateFrame(), _dirty))
         {
             return false;
         }
@@ -412,7 +426,8 @@ internal abstract class GlassPanel : IDisposable
         return new GlassFrame(
             Preset, bounds.Left, bounds.Top, (int)MathF.Round(size.X), (int)MathF.Round(size.Y), Host.Scale,
             new Vector2(-0.25f, -0.95f), new Vector4(Theme.Glass, OverlayStrength),
-            Theme.IsDark ? float.Lerp(0.28f, 0.17f, OverlayStrength) : 0f, (int)MathF.Round(GlassOffset * Host.Scale));
+            Theme.IsDark ? float.Lerp(0.28f, 0.17f, OverlayStrength) : 0f, (int)MathF.Round(GlassOffset * Host.Scale),
+            GlassTiles?.Select(tile => new Rect(tile.X * Host.Scale, tile.Y * Host.Scale, tile.Width * Host.Scale, tile.Height * Host.Scale)).ToArray());
     }
 
     /// <summary>Событие мыши без самой мыши: нужно тестам.</summary>

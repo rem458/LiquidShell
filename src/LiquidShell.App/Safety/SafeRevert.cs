@@ -107,6 +107,12 @@ internal static class SafeRevert
                 return true;
             }
 
+            // При перезапуске и выходе из Windows обои остаются: программа скоро вернётся и продолжит их менять
+            if (state.Wallpaper is { Original: not null } wallpaper && !DesktopWallpaper.Restore(wallpaper))
+            {
+                Log.Write("Не удалось вернуть обои");
+            }
+
             var taskbarReady = true;
             if (state.Taskbar is not null || state.Damaged || forceTaskbar)
             {

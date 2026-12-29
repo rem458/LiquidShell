@@ -889,7 +889,9 @@ public sealed partial class DesktopTests(ITestOutputHelper output) : IDisposable
         Process? started = null;
         Eventually(() => (started = Process.GetProcessesByName(name).FirstOrDefault(process => !before.Contains(process.Id))) is not null, $"{source}: программа не открылась");
         output.WriteLine($"{source}: программа открылась через {clock.ElapsedMilliseconds} мс");
-        started!.Kill();
+        started!.WaitForInputIdle(3000);
+        Thread.Sleep(300); // если закрыть программу раньше, Windows сочтёт сам запуск неудачным
+        started.Kill();
         started.WaitForExit(3000);
     }
 

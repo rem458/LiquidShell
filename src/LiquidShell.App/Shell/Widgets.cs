@@ -114,7 +114,8 @@ internal sealed class Widgets
 
     internal void SetSample(LoadState load) => Load = load;
 
-    private static bool IsDesktopAbove(nint widget)
+    /// <summary>Рабочий стол сейчас поднят над этим окном.</summary>
+    internal static bool IsDesktopAbove(nint widget)
     {
         const uint next = 2;
         for (var window = Win32.FindWindowEx(0, 0, "Progman", null); window != 0; window = Win32.GetWindow(window, next))

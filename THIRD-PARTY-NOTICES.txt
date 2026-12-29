@@ -23,6 +23,11 @@ LiquidShell использует код и библиотеки других а�
    Принадлежит Anthropic. Показан только в разделе «О программе», чтобы обозначить
    соавтора. Лицензия MIT на него не распространяется.
 
+6. Шрифт Inter: src/LiquidShell.App/Assets/Inter.ttf
+   Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)
+   Лицензия: SIL Open Font License 1.1, полный текст — src/LiquidShell.App/Assets/Inter-OFL.txt.
+   Файл не изменён, встроен в программу.
+
 Текст лицензии MIT, общий для компонентов 1–4:
 
 Permission is hereby granted, free of charge, to any person obtaining a copy

@@ -12,5 +12,9 @@ public sealed class WindowPicture : IDisposable
 
     internal ID3D11ShaderResourceView View => _texture.View;
 
+    /// <summary>Копирует точки в обычную память: BGRA с умноженной прозрачностью. Занимает несколько миллисекунд.</summary>
+    public (int Width, int Height, byte[] Data) Read(GraphicsDevice graphics) =>
+        ((int)_texture.Width, (int)_texture.Height, TexturePixels.Read(graphics, _texture.Texture));
+
     public void Dispose() => _texture.Dispose();
 }

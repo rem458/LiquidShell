@@ -16,6 +16,13 @@ public sealed record StyledWindow(long Handle, int ProcessId, int Corner = 0, in
 /// <param name="AutoHide">Было ли включено автоматическое скрытие.</param>
 public sealed record TaskbarBackup(bool AutoHide);
 
+/// <summary>Обои одного монитора.</summary>
+public sealed record MonitorWallpaper(string Monitor, string Path);
+
+/// <summary>Обои до того, как программа начала менять их по времени суток.</summary>
+/// <param name="Current">Картинка, которую поставила программа: другую вернёт или выберет сам пользователь.</param>
+public sealed record WallpaperBackup(IReadOnlyList<MonitorWallpaper> Original, string Current);
+
 /// <summary>Всё, что нужно вернуть в исходное состояние.</summary>
 public sealed record JournalState
 {
@@ -44,13 +51,16 @@ public sealed record JournalState
     /// <summary>Микрофоны, которые выключила программа.</summary>
     public IReadOnlyList<string> MutedMicrophones { get; init; } = [];
 
+    /// <summary>Прежние обои или null, если программа их не меняла.</summary>
+    public WallpaperBackup? Wallpaper { get; init; }
+
     /// <summary>
     /// Журнал был, но прочитать его не удалось. Откат в этом случае возвращает
     /// панель задач и сбрасывает оформление всех окон.
     /// </summary>
     public bool Damaged { get; init; }
 
-    public bool IsEmpty => Taskbar is null && Windows.Count == 0 && !SnapReplaced && !CursorsReplaced && !QuietStarted && !ToastsHidden && MutedMicrophones is not { Count: > 0 } && !Damaged;
+    public bool IsEmpty => Taskbar is null && Windows.Count == 0 && !SnapReplaced && !CursorsReplaced && !QuietStarted && !ToastsHidden && MutedMicrophones is not { Count: > 0 } && Wallpaper is null && !Damaged;
 }
 
 /// <summary>
@@ -157,6 +167,22 @@ public sealed class SessionJournal(string path)
     public void RecordToasts() => Update(state => state.ToastsHidden ? state : state with { ToastsHidden = true });
 
     public void ForgetToasts() => Update(state => state.ToastsHidden ? state with { ToastsHidden = false } : state);
+
+    /// <summary>Вызывается до смены обоев.</summary>
+    public void RecordWallpaper(WallpaperBackup backup) => Update(state => state with { Wallpaper = backup });
+
+    public WallpaperBackup? Wallpaper
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _state.Wallpaper;
+            }
+        }
+    }
+
+    public void ForgetWallpaper() => Update(state => state.Wallpaper is null ? state : state with { Wallpaper = null });
 
     /// <summary>Вызывается до выключения микрофонов.</summary>
     public void RecordMicrophones(IReadOnlyList<string> ids) => Update(state => state with { MutedMicrophones = [.. (state.MutedMicrophones ?? []).Union(ids)] });

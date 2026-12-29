@@ -94,7 +94,7 @@ internal static class Program
         {
             using var shell = new ShellController(settings, journal, store.Save, Log.Write, ownsDesktop: true)
             {
-                ThemeMemory = AppPaths.ThemeTime, AgendaFile = AppPaths.Agenda,
+                ThemeMemory = AppPaths.ThemeTime, AgendaFile = AppPaths.Agenda, NotesFile = AppPaths.Notes, WindowSetsFile = AppPaths.WindowSets,
                 Updates = new Updater(Updater.Repository, AppPaths.Update, typeof(Program).Assembly.GetName().Version!),
             };
             using var styling = new WindowStyleService(settings.Windows, journal, Log.Write);

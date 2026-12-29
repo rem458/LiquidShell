@@ -1,10 +1,12 @@
 using System.IO;
 using System.Numerics;
 using LiquidShell.Core.Animation;
+using LiquidShell.Core.Media;
 using LiquidShell.Core.Settings;
 using LiquidShell.Native;
 using LiquidShell.Native.Shell;
 using LiquidShell.Native.Windows;
+using LiquidShell.Rendering.Capture;
 using Vortice.DirectWrite;
 
 namespace LiquidShell.App.Shell;
@@ -14,6 +16,7 @@ namespace LiquidShell.App.Shell;
 /// под курсором, точка под значком означает, что программа открыта. Над значком открытой программы
 /// появляются миниатюры её окон, а папки, корзина и программы принимают файлы, которые на них несут.
 /// Программа, ярлык или папка, которые отпустили над значками, остаются в Dock.
+/// Стоит внизу или сбоку: вся раскладка считается вдоль края экрана, а в точки панели её переводит <see cref="Span"/>.
 /// </summary>
 internal sealed class Dock : GlassPanel
 {
@@ -22,9 +25,12 @@ internal sealed class Dock : GlassPanel
     private const float Margin = 8f;
     private const float SeparatorWidth = 13f;
     private const float LabelSpace = 42f;
+    private const float SideLabel = 220f; // самая длинная подпись, когда Dock сбоку
     private const double PeekStep = 0.05;
     private const double PeekDelay = 0.4; // меньше — миниатюры мелькали бы, когда курсор просто идёт вдоль Dock
     private const double PeekGrace = 0.3; // столько курсор может идти от значка к миниатюрам
+    private const int WindowLimit = 8; // свёрнутых окон с картинками: остальные есть в меню программы
+    private const float SmallestIcon = 20f;
     private const double HoldDelay = 0.5; // с файлом: столько нужно задержаться, чтобы окно открылось
 
     private readonly ShellController _shell;
@@ -41,6 +47,12 @@ internal sealed class Dock : GlassPanel
     private readonly Spring _zoom = new(0, response: 0.22, damping: 1.0);
     private readonly Spring _slide = new(0, response: 0.35, damping: 1.0);
     private readonly Dictionary<string, double> _bounces = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Calling> _calls = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ShellTimer _twinkle;
+    private int _light;
+    private readonly Dictionary<nint, Pixels> _pictures = [];
+    private readonly AppRecents _recents;
+    private float _iconSize = 48f;
     private List<Item> _items = [];
     private Slot[] _slots = [];
     private float _cursor;
@@ -54,7 +66,8 @@ internal sealed class Dock : GlassPanel
         : base(shell.Host, "LiquidShell.Dock")
     {
         _shell = shell;
-        _edge = new ReservedEdge(Window.Input, top: false);
+        _recents = new AppRecents(Host);
+        _edge = new ReservedEdge(Window.Input, ScreenEdge.Bottom);
         _menu = new MenuPanel(Host, shell.Popups);
         shell.Apps.Changed += Rebuild;
         shell.Popups.Changed += Invalidate;
@@ -65,11 +78,24 @@ internal sealed class Dock : GlassPanel
         };
         _peek = Host.Every(PeekStep, Peek);
         _peek.Enabled = false;
+        _twinkle = Host.Every(0.65, () =>
+        {
+            _light++;
+            Invalidate();
+        });
+        _twinkle.Enabled = false;
+        if (shell.OwnsDesktop)
+        {
+            Window.WatchAttention();
+            Window.AttentionAsked += window => Host.Guard(() => Call(window));
+        }
+
         Window.WatchDrag();
         Window.FilesDropped += files => Host.Guard(() => AcceptFiles(files));
         _previews.Window.WatchDrag();
         Host.Every(0.1, WatchEdge);
         Host.Every(3, CheckBin);
+        Host.Every(30, Invalidate); // стрелки на значке часов
         Rebuild();
     }
 
@@ -81,22 +107,37 @@ internal sealed class Dock : GlassPanel
 
         /// <summary>Папка: щелчок показывает её последние файлы.</summary>
         Folder,
+
+        /// <summary>Свёрнутое окно.</summary>
+        Window,
         Bin,
     }
 
-    private sealed record Item(Kind Kind, InstalledApp? App, IReadOnlyList<TaskWindow> Windows, bool Pinned)
+    /// <summary>Программа зовёт пользователя.</summary>
+    /// <param name="Time">Сколько секунд её значок уже прыгает.</param>
+    private readonly record struct Calling(double Time);
+
+    private sealed record Item(Kind Kind, InstalledApp? App, IReadOnlyList<TaskWindow> Windows, bool Pinned, TaskWindow? Window = null)
     {
-        public string Key => App?.Id ?? Kind.ToString();
+        public string Key => Window is not null ? $"окно:{Window.Handle}" : App?.Id ?? Kind.ToString();
     }
 
-    /// <summary>Место значка: в покое и с учётом увеличения.</summary>
+    /// <summary>Место значка вдоль края экрана: в покое и с учётом увеличения.</summary>
     private readonly record struct Slot(float RestX, float RestWidth, float X, float Width, float Scale);
 
     internal WindowPreviews Previews => _previews;
 
     private ShellSettings Options => Host.Settings.Shell;
 
-    private float IconSize => Options.DockIconSize;
+    private DockSide Side => Options.Look.DockSide;
+
+    private bool IsVertical => Side != DockSide.Bottom;
+
+    /// <summary>Размер значков. Если все не помещаются, он меньше выбранного.</summary>
+    private float IconSize => _iconSize;
+
+    /// <summary>Длина панели вдоль края экрана.</summary>
+    private float Length => IsVertical ? Area.Height : Area.Width;
 
     private float PlateHeight => IconSize + (2 * Padding) + 4f;
 
@@ -104,9 +145,16 @@ internal sealed class Dock : GlassPanel
 
     protected override float OverlayStrength => Host.Settings.GlassTint * 0.7f;
 
-    protected override float Overflow => (IconSize * (Options.DockMagnification - 1f)) + LabelSpace;
+    protected override float Overflow => (IconSize * (Options.DockMagnification - 1f)) + (IsVertical ? SideLabel + 24f : LabelSpace);
 
-    protected override Vector2 GlassSize => new(PlateWidth, PlateHeight);
+    protected override Vector2 GlassSize => IsVertical ? new(PlateHeight, PlateWidth) : new(PlateWidth, PlateHeight);
+
+    protected override Vector2 RetreatDirection => Side switch
+    {
+        DockSide.Left => -Vector2.UnitX,
+        DockSide.Right => Vector2.UnitX,
+        _ => Vector2.UnitY,
+    };
 
     protected override float EntranceScale => 1f;
 
@@ -123,17 +171,51 @@ internal sealed class Dock : GlassPanel
             _edge.Forget();
         }
 
+        var room = IsVertical ? Host.ScreenHeight - TopBar.Height : Host.ScreenWidth;
+        _iconSize = FitIcons(room - 16f);
         var rest = _items.Sum(RestWidth) + (2 * Padding);
-        var width = MathF.Ceiling(Math.Min(rest + (IconSize * 4f * (Options.DockMagnification - 1f)) + 8f, Host.ScreenWidth));
+        var length = MathF.Ceiling(Math.Min(rest + (IconSize * 4f * (Options.DockMagnification - 1f)) + 8f, room));
         var hidden = (float)_slide.Value * (PlateHeight + Margin + 4f);
-        SetArea(new Box(
-            MathF.Round((Host.ScreenWidth - width) / 2f), Host.ScreenHeight - PlateHeight - Margin + hidden, width, PlateHeight));
+        var along = MathF.Round((room - length) / 2f);
+        SetArea(Side switch
+        {
+            DockSide.Left => new Box(Margin - hidden, TopBar.Height + along, PlateHeight, length),
+            DockSide.Right => new Box(Host.ScreenWidth - PlateHeight - Margin + hidden, TopBar.Height + along, PlateHeight, length),
+            _ => new Box(along, Host.ScreenHeight - PlateHeight - Margin + hidden, length, PlateHeight),
+        });
         UpdateSlots();
         if (_shell.OwnsDesktop)
         {
+            var edge = Side switch { DockSide.Left => ScreenEdge.Left, DockSide.Right => ScreenEdge.Right, _ => ScreenEdge.Bottom };
+            if (_edge.Edge != edge)
+            {
+                _edge.Dispose(); // прежний край освобождается сразу
+                _edge.Edge = edge;
+            }
+
             _edge.Reserve(Host.Screen, Options.DockAutoHide || Options.FullHeightWindows || !IsOpen ? 0 : (int)MathF.Round((PlateHeight + Margin + 4f) * Host.Scale));
         }
     }
+
+    private float FitIcons(float room)
+    {
+        var separators = _items.Count(item => item.Kind == Kind.Separator);
+        var fit = ((room - (2 * Padding) - (separators * SeparatorWidth)) / Math.Max(1, _items.Count - separators)) - Gap;
+        return Math.Clamp(MathF.Floor(fit), SmallestIcon, Options.DockIconSize);
+    }
+
+    /// <summary>Место на панели: вдоль края экрана и в глубину, от края к середине экрана.</summary>
+    private Box Span(float along, float length, float depth, float thickness) => Side switch
+    {
+        DockSide.Left => new Box(depth, along, thickness, length),
+        DockSide.Right => new Box(PlateHeight - depth - thickness, along, thickness, length),
+        _ => new Box(along, PlateHeight - depth - thickness, length, thickness),
+    };
+
+    private (float X, float Y) Point(float along, float depth) => Span(along, 0f, depth, 0f) is var spot ? (spot.X, spot.Y) : default;
+
+    /// <summary>Точка на экране, к которой крепится меню или панель значка.</summary>
+    private DockAnchor Anchor(float along, float depth) => Point(along, depth) is var (x, y) ? new(Area.X + x, Area.Y + y, Side) : default;
 
     public override void Open()
     {
@@ -158,18 +240,101 @@ internal sealed class Dock : GlassPanel
     /// Откуда вылетает и куда улетает окно: значок его программы на экране, физические пиксели.
     /// Если значка ещё нет, это место, где он появится.
     /// </summary>
-    public (float Left, float Right, float Y) SpotOf(nint window)
+    /// <param name="minimizes">Окно сворачивается: его картинка встанет перед корзиной.</param>
+    public DockSpot SpotOf(nint window, bool minimizes = false)
     {
+        if (_items.FindIndex(item => item.Window?.Handle == window) is var known and >= 0)
+        {
+            return SpotOf(_slots[known].X + (_slots[known].Width / 2f));
+        }
+
+        if (minimizes && Options.Look.DockWindows)
+        {
+            return SpotOf(_slots[^1].X);
+        }
+
         var id = _items.Find(item => item.Windows.Any(open => open.Handle == window))?.Key
             ?? _shell.Apps.ReadNow().FirstOrDefault(app => app.Windows.Any(open => open.Handle == window))?.App.Id
             ?? _bounces.Keys.LastOrDefault();
         var index = _items.FindIndex(item => item.Key == id);
         var slot = _slots[index >= 0 ? index : _items.FindIndex(item => item.Kind == Kind.Separator)];
-        var x = Host.Screen.Left + ((Area.X + slot.X + (slot.Width / 2f)) * Host.Scale);
+        return SpotOf(slot.X + (slot.Width / 2f));
+    }
+
+    private DockSpot SpotOf(float along)
+    {
+        var (start, origin) = IsVertical ? (Host.Screen.Top, Area.Y) : (Host.Screen.Left, Area.X);
+        var center = start + ((origin + along) * Host.Scale);
         var half = IconSize * 0.36f * Host.Scale;
-        return (x - half, x + half, _slide.Target > 0.5
-            ? Host.Screen.Bottom + (8f * Host.Scale) // Dock спрятан: окно уходит за край экрана вслед за ним
-            : Host.Screen.Top + ((Host.ScreenHeight - Margin - Padding - 4f - (IconSize / 2f)) * Host.Scale));
+
+        // Если Dock спрятан, окно уходит за край экрана вслед за ним
+        var inward = (_slide.Target > 0.5 ? -8f : Margin + Padding + 4f + (IconSize / 2f)) * Host.Scale;
+        return new DockSpot(Side, center - half, center + half, Side switch
+        {
+            DockSide.Left => Host.Screen.Left + inward,
+            DockSide.Right => Host.Screen.Right - inward,
+            _ => Host.Screen.Bottom - inward,
+        });
+    }
+
+    /// <summary>Окно свернулось: его последняя картинка остаётся в Dock.</summary>
+    public void Keep(nint window, WindowPicture picture)
+    {
+        if (!Options.Look.DockWindows)
+        {
+            return;
+        }
+
+        var (width, height, data) = picture.Read(Host.Graphics);
+        Host.Background(() => Shrink(width, height, data, 320), small =>
+        {
+            ForgetPicture(window);
+            _pictures[window] = small;
+            Invalidate();
+        });
+    }
+
+    internal void SetPicture(nint window, Pixels picture) => _pictures[window] = picture;
+
+    private void ForgetPicture(nint window)
+    {
+        if (_pictures.Remove(window, out var old))
+        {
+            Host.Canvas.Forget(old);
+        }
+    }
+
+    /// <summary>Уменьшает картинку, усредняя точки: полноразмерные кадры в памяти не нужны.</summary>
+    internal static Pixels Shrink(int width, int height, byte[] data, int limit)
+    {
+        var scale = Math.Min(1f, limit / (float)Math.Max(width, height));
+        var (toWidth, toHeight) = (Math.Max(1, (int)(width * scale)), Math.Max(1, (int)(height * scale)));
+        var result = new byte[toWidth * toHeight * 4];
+        Parallel.For(0, toHeight, y =>
+        {
+            var (top, bottom) = (y * height / toHeight, Math.Max(((y + 1) * height / toHeight) - 1, y * height / toHeight));
+            for (var x = 0; x < toWidth; x++)
+            {
+                var (left, right) = (x * width / toWidth, Math.Max(((x + 1) * width / toWidth) - 1, x * width / toWidth));
+                var (blue, green, red, alpha) = (0, 0, 0, 0);
+                for (var row = top; row <= bottom; row++)
+                {
+                    for (var column = left; column <= right; column++)
+                    {
+                        var from = ((row * width) + column) * 4;
+                        blue += data[from];
+                        green += data[from + 1];
+                        red += data[from + 2];
+                        alpha += data[from + 3];
+                    }
+                }
+
+                var count = (bottom - top + 1) * (right - left + 1);
+                var to = ((y * toWidth) + x) * 4;
+                (result[to], result[to + 1], result[to + 2], result[to + 3]) = ((byte)(blue / count), (byte)(green / count), (byte)(red / count), (byte)(alpha / count));
+            }
+        });
+        return new Pixels(toWidth, toHeight, result);
     }
 
     /// <summary>Значок подпрыгивает, пока программа открывается.</summary>
@@ -178,6 +343,34 @@ internal sealed class Dock : GlassPanel
         _bounces[id] = 0;
         Invalidate();
     }
+
+    /// <summary>Программа просит внимания: значок трижды подпрыгивает. Пока её не открыли, снова не прыгает.</summary>
+    internal void Call(nint window)
+    {
+        if (Host.IsSuspended || !Host.Settings.Shell.Lively.DockAttention || window == Win32.GetForegroundWindow()
+            || _items.Find(item => item.Windows.Any(open => open.Handle == window)) is not { } item || _calls.ContainsKey(item.Key))
+        {
+            return;
+        }
+
+        _calls[item.Key] = default;
+        Invalidate();
+    }
+
+    /// <summary>Прыгает ли значок сейчас: нужно тестам.</summary>
+    internal bool IsCalling(string key) => _calls.TryGetValue(key, out var call) && call.Time < CallLength;
+
+    /// <summary>Окно открыли: в следующий раз программа может позвать снова.</summary>
+    public void Answer(nint window)
+    {
+        if (_calls.Count > 0 && _items.Find(item => item.Windows.Any(open => open.Handle == window)) is { } item)
+        {
+            _calls.Remove(item.Key);
+        }
+    }
+
+    /// <summary>Огоньки гирлянды переключаются, только пока их видно.</summary>
+    public void LightGarland() => _twinkle.Enabled = _shell.Festive.HasGarland && Host is { IsSuspended: false, IsHeadless: false, Economy: PowerEconomy.None };
 
     public void ApplySettings()
     {
@@ -204,6 +397,20 @@ internal sealed class Dock : GlassPanel
             .Select(app => new Item(Kind.App, app.App, app.Windows, false)));
         items.Add(new(Kind.Separator, null, [], true));
         items.AddRange(_shell.DockFolders.Select(path => new Item(Kind.Folder, new InstalledApp(path, FolderName(path), null), [], true)));
+        if (Options.Look.DockWindows)
+        {
+            // Новое свёрнутое окно встаёт последним, прежние мест не меняют
+            items.AddRange(_shell.Apps.Running
+                .SelectMany(app => app.Windows.Where(window => window.Minimized).Select(window => new Item(Kind.Window, app.App, [], false, window)))
+                .OrderBy(item => previous.IndexOf(item.Key) is var index && index < 0 ? int.MaxValue : index)
+                .TakeLast(WindowLimit));
+        }
+
+        foreach (var window in _pictures.Keys.Where(window => !_shell.Apps.Running.Any(app => app.Windows.Any(open => open.Handle == window))).ToList())
+        {
+            ForgetPicture(window);
+        }
+
         items.Add(new(Kind.Bin, null, [], true));
 
         foreach (var item in items.Where(item => item.Windows.Count > 0))
@@ -259,7 +466,7 @@ internal sealed class Dock : GlassPanel
     {
         var slots = new Slot[_items.Count];
         var restTotal = _items.Sum(RestWidth);
-        var x = (Area.Width - restTotal) / 2f;
+        var x = (Length - restTotal) / 2f;
         var reach = IconSize * 2.6f;
         var pointer = RestPosition(_cursor);
         for (var i = 0; i < slots.Length; i++)
@@ -280,7 +487,7 @@ internal sealed class Dock : GlassPanel
             x += width;
         }
 
-        var position = (Area.Width - slots.Sum(slot => slot.Width)) / 2f;
+        var position = (Length - slots.Sum(slot => slot.Width)) / 2f;
         for (var i = 0; i < slots.Length; i++)
         {
             slots[i] = slots[i] with { X = position };
@@ -312,7 +519,7 @@ internal sealed class Dock : GlassPanel
         _inside = inside;
         if (inside)
         {
-            _cursor = x;
+            _cursor = IsVertical ? y : x;
             _zoom.Target = 1;
             Invalidate();
         }
@@ -363,53 +570,72 @@ internal sealed class Dock : GlassPanel
             animating = true;
         }
 
+        foreach (var (id, call) in _calls.ToArray())
+        {
+            if (call.Time < CallLength)
+            {
+                _calls[id] = new Calling(Math.Min(CallLength, call.Time + seconds));
+                animating = true;
+            }
+        }
+
         return animating;
     }
 
     protected override void Draw(Canvas canvas)
     {
-        var plate = new Box((Area.Width - PlateWidth) / 2f, 0f, PlateWidth, PlateHeight);
+        var start = (Length - PlateWidth) / 2f;
+        if (_shell.Festive.HasGarland)
+        {
+            DrawGarland(canvas, start);
+        }
+
         var tallest = 0f;
         for (var i = 0; i < _items.Count; i++)
         {
             var (item, slot) = (_items[i], _slots[i]);
             if (item.Kind == Kind.Separator)
             {
-                canvas.Fill(new Box(slot.X + (slot.Width / 2f) - 0.5f, Padding + 4f, 1f, PlateHeight - (2 * Padding) - 8f), 0f, Theme.ControlStrong);
+                canvas.Fill(Span(slot.X + (slot.Width / 2f) - 0.5f, 1f, Padding + 4f, PlateHeight - (2 * Padding) - 8f), 0f, Theme.ControlStrong);
                 continue;
             }
 
             var size = IconSize * slot.Scale;
-            var bottom = PlateHeight - Padding - 4f - BounceHeight(item.Key);
-            var box = new Box(slot.X + (Gap / 2f), bottom - size, size, size);
+            var box = Span(slot.X + (Gap / 2f), size, Padding + 4f + BounceHeight(item.Key), size);
             tallest = Math.Max(tallest, size);
             DrawItem(canvas, item, Equals(Pressed, item.Key) ? box.Inset(size * 0.03f, size * 0.03f) : box);
             if (item.Windows.Count > 0)
             {
-                canvas.Circle(box.CenterX, PlateHeight - 5.5f, 2f, Theme.Secondary);
+                var (x, y) = Point(slot.X + (slot.Width / 2f), 5.5f);
+                canvas.Circle(x, y, 2f, Theme.Secondary);
             }
 
             Zone(
-                new Box(slot.X, -Overflow, slot.Width, Overflow + PlateHeight + Margin), item.Key,
+                Span(slot.X, slot.Width, -Margin, Margin + PlateHeight + Overflow), item.Key,
                 () => Activate(Current(item), box), () => ShowMenu(Current(item), box),
-                middle: item.Kind == Kind.App ? () => OpenNew(Current(item)) : null);
+                middle: item.Kind switch
+                {
+                    Kind.App => () => OpenNew(Current(item)),
+                    Kind.Window => () => _shell.CloseWindow(item.Window!.Handle),
+                    _ => null,
+                });
             if (Equals(Hover, item.Key) && !TakesFiles && !_menu.IsOpen && _zoom.Value > 0.5 && !(_previews.IsOpen && _peeked?.App.Id == item.Key))
             {
-                DrawLabel(canvas, Label(item), box.CenterX, box.Y - 12f);
+                DrawLabel(canvas, Label(item), slot.X + (slot.Width / 2f), Padding + 4f + size + 12f);
             }
         }
 
         if (TakesFiles)
         {
             // Черта показывает, куда встанет значок
-            var x = _slots[InsertIndex()].X;
-            canvas.Fill(new Box(x - 1.5f, Padding + 2f, 3f, PlateHeight - (2 * Padding) - 4f), 1.5f, Theme.Accent);
-            DrawLabel(canvas, Tr("Добавить в Dock"), x, PlateHeight - Padding - 4f - Math.Max(tallest, IconSize) - 12f);
+            var along = _slots[InsertIndex()].X;
+            canvas.Fill(Span(along - 1.5f, 3f, Padding + 2f, PlateHeight - (2 * Padding) - 4f), 1.5f, Theme.Accent);
+            DrawLabel(canvas, Tr("Добавить в Dock"), along, Padding + 4f + Math.Max(tallest, IconSize) + 12f);
         }
 
         // Увеличенные значки выступают над стеклом и тоже должны принимать мышь
         var above = Math.Max(0f, tallest - (PlateHeight - Padding - 4f));
-        SetInputArea(new Box(plate.X, -above, plate.Width, PlateHeight + above + Margin));
+        SetInputArea(Span(start, PlateWidth, -Margin, PlateHeight + above + Margin));
     }
 
     private void DrawItem(Canvas canvas, Item item, Box box)
@@ -422,25 +648,30 @@ internal sealed class Dock : GlassPanel
                 break;
 
             case Kind.Folder:
-                _shell.Apps.DrawIcon(canvas, _shell.Apps.Icon(item.App!.Id), item.App.Name, box);
+                _shell.Apps.DrawFolder(canvas, item.App!.Id, item.App.Name, box);
+                break;
+
+            case Kind.Window:
+                DrawWindow(canvas, item, box);
                 break;
 
             case Kind.Launchpad:
-                var tile = Tile(canvas, box, Theme.Rgb(0xE4E5EA));
+                var (tile, dot) = _shell.Apps.DrawPlate(canvas, box, 0xE9EAEE);
+                var isPlain = Options.UniformIcons && Options.Look.IconStyle is IconStyle.Clear or IconStyle.Tinted;
                 int[] colors = [0xFF453A, 0xFF9F0A, 0xFFD60A, 0x30D158, 0x64D2FF, 0x0A84FF, 0x5E5CE6, 0xBF5AF2, 0xFF375F];
                 var cell = tile.Width / 4.6f;
                 for (var i = 0; i < 9; i++)
                 {
                     var x = tile.CenterX + (((i % 3) - 1) * cell * 1.25f);
                     var y = tile.CenterY + (((i / 3) - 1) * cell * 1.25f);
-                    canvas.Fill(Box.Centered(x, y, cell, cell), cell * 0.28f, Theme.Rgb(colors[i]));
+                    canvas.Fill(Box.Centered(x, y, cell, cell), cell * 0.28f, isPlain ? dot : Theme.Rgb(colors[i]));
                 }
 
                 break;
 
             case Kind.Bin:
-                var bin = Tile(canvas, box, Theme.Rgb(0xF3F3F5));
-                canvas.Glyph(Glyphs.Trash, bin, bin.Height * 0.5f, Theme.Rgb(_binEmpty ? 0x8E8E93 : 0x3A3A3C));
+                var (bin, sign) = _shell.Apps.DrawPlate(canvas, box, 0xF3F3F5);
+                canvas.Glyph(Glyphs.Trash, bin, bin.Height * 0.5f, Theme.Fade(sign, _binEmpty ? 0.6f : 1f));
                 if (!_binEmpty)
                 {
                     canvas.Circle(bin.Right - (bin.Width * 0.2f), bin.Y + (bin.Height * 0.2f), bin.Width * 0.07f, Theme.Accent);
@@ -448,6 +679,28 @@ internal sealed class Dock : GlassPanel
 
                 break;
         }
+    }
+
+    /// <summary>Свёрнутое окно: его последняя картинка и маленький значок программы.</summary>
+    private void DrawWindow(Canvas canvas, Item item, Box box)
+    {
+        var picture = _pictures.GetValueOrDefault(item.Window!.Handle);
+        var place = WindowGrid.Fit(box, picture is null ? (16, 11) : (picture.Width, picture.Height));
+        var radius = Math.Clamp(place.Height * 0.09f, 2f, 6f);
+        if (picture is not null)
+        {
+            canvas.RoundImage(picture, place, radius);
+        }
+        else
+        {
+            // Окно свернули раньше, чем запустилась программа: картинки нет
+            canvas.Fill(place, radius, Theme.IsDark ? Theme.Rgb(0x3A3A3E) : Theme.Rgb(0xF6F6F8));
+            canvas.Fill(place with { Height = place.Height * 0.2f }, radius, Theme.ControlStrong);
+        }
+
+        canvas.Stroke(place, radius, Theme.IsDark ? Theme.White(0.22f) : Theme.Black(0.16f));
+        var icon = box.Width * 0.42f;
+        _shell.Apps.DrawIcon(canvas, item.App!, new Box(place.Right - (icon * 0.72f), Math.Min(place.Bottom - (icon * 0.6f), box.Bottom - icon), icon, icon));
     }
 
     private static void DrawBadge(Canvas canvas, Box icon, int count)
@@ -467,18 +720,10 @@ internal sealed class Dock : GlassPanel
         canvas.Text(text, badge.Inset(-2f, 0f), size, Theme.White(1f), FontWeight.SemiBold, Align.Center);
     }
 
-    private static Box Tile(Canvas canvas, Box box, Vortice.Mathematics.Color4 color)
+    private void DrawLabel(Canvas canvas, string text, float along, float depth)
     {
-        var tile = box.Inset(box.Width * 0.04f, box.Height * 0.04f);
-        canvas.Fill(tile, tile.Width * 0.2237f, color);
-        canvas.Stroke(tile, tile.Width * 0.2237f, Theme.Black(0.08f));
-        return tile;
-    }
-
-    private void DrawLabel(Canvas canvas, string text, float x, float bottom)
-    {
-        var width = Math.Min(canvas.Measure(text, 12.5f, FontWeight.Medium) + 22f, 320f);
-        var box = new Box(x - (width / 2f), bottom - 25f, width, 25f);
+        var width = Math.Min(canvas.Measure(text, 12.5f, FontWeight.Medium) + 22f, IsVertical ? SideLabel : 320f);
+        var box = IsVertical ? Span(along - 12.5f, 25f, depth, width) : Span(along - (width / 2f), width, depth, 25f);
         var glass = Theme.Glass;
         canvas.Fill(box, 8f, new Vortice.Mathematics.Color4(glass.X, glass.Y, glass.Z, 0.94f));
         canvas.Stroke(box, 8f, Theme.Separator);
@@ -489,12 +734,64 @@ internal sealed class Dock : GlassPanel
     {
         Kind.Launchpad => "Launchpad",
         Kind.Bin => Tr("Корзина"),
+        Kind.Window => item.Window!.Title,
         _ => item.App!.Name,
     };
 
-    private float BounceHeight(string key) => _bounces.TryGetValue(key, out var time)
-        ? MathF.Abs(MathF.Sin((float)time * MathF.PI / 0.62f)) * IconSize * 0.4f
+    private const float Jump = 0.62f; // секунды на один прыжок
+    private const double CallLength = Jump * 3;
+
+    private float BounceHeight(string key) => _bounces.TryGetValue(key, out var time) ? HeightAt(time)
+        : _calls.TryGetValue(key, out var call) && call.Time < CallLength ? HeightAt(call.Time)
         : 0f;
+
+    private float HeightAt(double time) => MathF.Abs(MathF.Sin((float)time * MathF.PI / Jump)) * IconSize * 0.4f;
+
+    /// <summary>Гирлянда висит на краю Dock, который смотрит в экран. Огоньки загораются по очереди.</summary>
+    private void DrawGarland(Canvas canvas, float edge)
+    {
+        const float sag = 7f;
+        const int bulbs = 4;
+        int[] colors = [0xFF453A, 0xFFD60A, 0x30D158, 0x0A84FF, 0xFF9F0A, 0xBF5AF2];
+        var from = edge + 22f;
+        var width = PlateWidth - 44f;
+        var arcs = Math.Max(2, (int)MathF.Round(width / 78f));
+        var step = width / arcs;
+        var wire = Theme.IsDark ? Theme.White(0.3f) : Theme.Black(0.32f);
+        for (var i = 0; i < arcs; i++)
+        {
+            var start = from + (i * step);
+            const int pieces = 12;
+            for (var k = 0; k < pieces; k++)
+            {
+                var (fromX, fromY) = Point(start + (step * k / pieces), PlateHeight - Sag(k / (float)pieces));
+                var (toX, toY) = Point(start + (step * (k + 1) / pieces), PlateHeight - Sag((k + 1) / (float)pieces));
+                canvas.Line(fromX, fromY, toX, toY, wire);
+            }
+
+            for (var k = 0; k < bulbs; k++)
+            {
+                var number = (i * bulbs) + k;
+                var share = (k + 0.5f) / bulbs;
+                var (x, y) = Point(start + (step * share), PlateHeight - Sag(share) - 2.4f);
+                var color = colors[number % colors.Length];
+                var isLit = (number + _light) % 3 != 0;
+                if (isLit)
+                {
+                    canvas.Circle(x, y, 6f, Theme.Rgb(color, 0.16f));
+                    canvas.Circle(x, y, 4f, Theme.Rgb(color, 0.3f));
+                }
+
+                canvas.Circle(x, y, 2.7f, Theme.Rgb(color, isLit ? 1f : 0.45f));
+                if (isLit)
+                {
+                    canvas.Circle(x - 0.6f, y - 0.7f, 0.7f, Theme.White(0.85f));
+                }
+            }
+        }
+
+        static float Sag(float share) => 1.5f + (sag * 4f * share * (1f - share));
+    }
 
     /// <summary>Окна программы могли открыться и закрыться уже после того, как Dock нарисован.</summary>
     private Item Current(Item drawn) => _items.Find(item => item.Key == drawn.Key) ?? drawn;
@@ -505,7 +802,7 @@ internal sealed class Dock : GlassPanel
         if (item.Kind == Kind.Folder)
         {
             _shell.CloseLaunchpad();
-            _shell.Stack.Toggle(item.Key, item.App!.Name, Area.X + box.CenterX, Host.ScreenHeight - PlateHeight - Margin - 12f);
+            _shell.Stack.Toggle(item.Key, item.App!.Name, Anchor(IsVertical ? box.CenterY : box.CenterX, PlateHeight + 12f));
             return;
         }
 
@@ -518,6 +815,10 @@ internal sealed class Dock : GlassPanel
 
             case Kind.Bin:
                 Host.Background(RecycleBin.Open);
+                break;
+
+            case Kind.Window:
+                _shell.ActivateWindow(item.Window!.Handle);
                 break;
 
             case Kind.App when item.Windows.Count == 0:
@@ -595,6 +896,11 @@ internal sealed class Dock : GlassPanel
             _carriesFolders = Window.DropPath == DropTarget.Own && Window.DraggedFiles.All(Directory.Exists);
         }
 
+        if (Options.Look.DockRecents && _items.Find(item => item.Kind == Kind.App && Equals(item.Key, key)) is { } app)
+        {
+            _recents.Prepare(app.Key); // к щелчку правой кнопкой список уже прочитан
+        }
+
         _peek.Enabled = true;
     }
 
@@ -612,7 +918,7 @@ internal sealed class Dock : GlassPanel
     {
         if (_carriesFolders)
         {
-            return _items.Count - 1;
+            return _items.FindIndex(item => item.Kind is Kind.Window or Kind.Bin);
         }
 
         var end = _items.FindIndex(1, item => item is not { Kind: Kind.App, Pinned: true });
@@ -686,8 +992,8 @@ internal sealed class Dock : GlassPanel
 
         // Порядок окон не зависит от того, какое активно, иначе миниатюры менялись бы местами
         _peeked = new RunningApp(item.App!, [.. item.Windows.OrderBy(window => window.Handle)]);
-        var top = PlateHeight - Padding - 4f - (IconSize * Options.DockMagnification);
-        _previews.Show(_peeked, _card, Area.X + slot.X + (slot.Width / 2f), Area.Y + Math.Min(top, 0f) - 10f, above: true);
+        var depth = Math.Max(Padding + 4f + (IconSize * Options.DockMagnification), PlateHeight);
+        _previews.Show(_peeked, _card, Anchor(slot.X + (slot.Width / 2f), depth + 10f));
     }
 
     public void ClosePreviews()
@@ -743,6 +1049,14 @@ internal sealed class Dock : GlassPanel
                 entries.Add(new(Tr("Выбрать папки…"), _shell.OpenSettings));
                 break;
 
+            case Kind.Window:
+                var minimized = item.Window!.Handle;
+                entries.Add(new(Tr("Открыть"), () => _shell.ActivateWindow(minimized)));
+                entries.Add(new(Tr("Закрыть"), () => _shell.CloseWindow(minimized)));
+                entries.Add(MenuEntry.Separator);
+                entries.Add(new(Tr("Настройки Dock…"), _shell.OpenSettings));
+                break;
+
             case Kind.Bin:
                 entries.Add(new(Tr("Открыть"), () => Host.Background(RecycleBin.Open)));
                 entries.Add(new(Tr("Очистить корзину…"), _binEmpty ? null : () => Host.Background(RecycleBin.Empty)));
@@ -757,6 +1071,13 @@ internal sealed class Dock : GlassPanel
 
                 if (entries.Count > 0)
                 {
+                    entries.Add(MenuEntry.Separator);
+                }
+
+                if (Options.Look.DockRecents && _recents.Of(app.Id) is { Count: > 0 } files)
+                {
+                    entries.Add(new(Tr("Недавние файлы")));
+                    entries.AddRange(AppRecents.Names(files).Select(file => new MenuEntry(file.Name, () => _shell.OpenWith(app, file.Path))));
                     entries.Add(MenuEntry.Separator);
                 }
 
@@ -778,19 +1099,24 @@ internal sealed class Dock : GlassPanel
                 break;
         }
 
-        _menu.Show(entries, Area.X + box.CenterX - 85f, Area.Y + box.Y - 10f, above: true, item.Key);
+        _menu.Show(entries, Anchor(IsVertical ? box.CenterY : box.CenterX, Padding + 14f + box.Height), item.Key);
     }
 
     private void CheckBin() => Host.Background(RecycleBin.IsEmpty, empty =>
     {
         if (empty != _binEmpty)
         {
+            if (empty)
+            {
+                _shell.Sounds.Play(Sound.Trash); // корзину очистили, всё равно где
+            }
+
             _binEmpty = empty;
             Invalidate();
         }
     });
 
-    /// <summary>Прячет Dock, когда он мешает, и выдвигает, когда курсор касается нижнего края.</summary>
+    /// <summary>Прячет Dock, когда он мешает, и выдвигает, когда курсор касается края экрана.</summary>
     private void WatchEdge()
     {
         if (Host.IsSuspended)
@@ -807,7 +1133,12 @@ internal sealed class Dock : GlassPanel
         }
 
         Win32.GetCursorPos(out var cursor);
-        var atEdge = cursor.Y >= Host.Screen.Bottom - 2 && cursor.X >= Window.Panel.Left && cursor.X < Window.Panel.Right;
+        var atEdge = Side switch
+        {
+            DockSide.Left => cursor.X <= Host.Screen.Left + 1 && WithinPanel(),
+            DockSide.Right => cursor.X >= Host.Screen.Right - 2 && WithinPanel(),
+            _ => cursor.Y >= Host.Screen.Bottom - 2 && cursor.X >= Window.Panel.Left && cursor.X < Window.Panel.Right,
+        };
         if (atEdge || _inside || _menu.IsOpen || _previews.IsOpen)
         {
             _awayFor = 0;
@@ -817,23 +1148,32 @@ internal sealed class Dock : GlassPanel
         {
             _slide.Target = 1;
         }
+
+        bool WithinPanel() => cursor.Y >= Window.Panel.Top && cursor.Y < Window.Panel.Bottom;
     }
 
     /// <summary>
-    /// Есть ли окно, которое доходит до низа экрана там, где стоит Dock: развёрнутое
+    /// Есть ли окно, которое доходит до края экрана там, где стоит Dock: развёрнутое
     /// или прикреплённое к краю. Небольшое окно, задевшее Dock, его не прячет.
     /// </summary>
     private bool IsCovered()
     {
         var half = (_items.Sum(RestWidth) + (2 * Padding)) * Host.Scale / 2f;
-        var center = (Host.Screen.Left + Host.Screen.Right) / 2f;
-        var top = Host.Screen.Bottom - ((PlateHeight + Margin) * Host.Scale);
+        var screen = Host.Screen;
+        var center = IsVertical ? screen.Top + ((Area.Y + (Area.Height / 2f)) * Host.Scale) : (screen.Left + screen.Right) / 2f;
+        var depth = (PlateHeight + Margin) * Host.Scale;
         return _shell.Apps.Running.SelectMany(app => app.Windows).Any(window =>
             !Win32.IsIconic(window.Handle)
             && WindowInspector.IsShown(window.Handle)
             && WindowInspector.TryGetFrame(window.Handle, out var frame)
-            && frame.Bottom >= Host.Screen.Bottom - 2 && frame.Top < top
-            && frame.Left < center + half && frame.Right > center - half);
+            && Covers(frame));
+
+        bool Covers(NativeRect frame) => Side switch
+        {
+            DockSide.Left => frame.Left <= screen.Left + 2 && frame.Right > screen.Left + depth && frame.Top < center + half && frame.Bottom > center - half,
+            DockSide.Right => frame.Right >= screen.Right - 2 && frame.Left < screen.Right - depth && frame.Top < center + half && frame.Bottom > center - half,
+            _ => frame.Bottom >= screen.Bottom - 2 && frame.Top < screen.Bottom - depth && frame.Left < center + half && frame.Right > center - half,
+        };
     }
 
     public override void Dispose()

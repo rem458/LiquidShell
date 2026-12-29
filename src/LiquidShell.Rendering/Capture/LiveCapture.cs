@@ -39,7 +39,7 @@ public sealed unsafe partial class LiveCapture : IDisposable
     private bool _touched;
     private bool _uncertain;
 
-    private LiveCapture(GraphicsDevice graphics, GraphicsCaptureItem item, NativeRect bounds, AutoResetEvent frameArrived, TimeSpan? interval = null)
+    private LiveCapture(GraphicsDevice graphics, GraphicsCaptureItem item, NativeRect bounds, AutoResetEvent frameArrived, TimeSpan? interval = null, bool cursor = false)
     {
         _graphics = graphics;
         _frameArrived = frameArrived;
@@ -51,7 +51,7 @@ public sealed unsafe partial class LiveCapture : IDisposable
             _captureDevice, DirectXPixelFormat.B8G8R8A8UIntNormalized, BufferCount, _size);
         _pool.FrameArrived += OnFrameArrived;
         _session = _pool.CreateCaptureSession(_item);
-        _session.IsCursorCaptureEnabled = false;
+        _session.IsCursorCaptureEnabled = cursor;
 
         const string sessionType = "Windows.Graphics.Capture.GraphicsCaptureSession";
         if (ApiInformation.IsPropertyPresent(sessionType, "IsBorderRequired"))
@@ -73,31 +73,35 @@ public sealed unsafe partial class LiveCapture : IDisposable
             _reportsChanges = true;
         }
 
+        _item.Closed += OnItemClosed;
         _session.StartCapture();
     }
 
     /// <param name="frameArrived">Событие, которое включается с приходом кадра.</param>
-    public static LiveCapture OfMonitor(GraphicsDevice graphics, nint monitor, AutoResetEvent frameArrived)
+    public static LiveCapture OfMonitor(GraphicsDevice graphics, nint monitor, AutoResetEvent frameArrived, bool cursor = false)
     {
         var info = new Win32.MonitorInfo { Size = (uint)sizeof(Win32.MonitorInfo) };
         return Win32.GetMonitorInfo(monitor, ref info)
-            ? new LiveCapture(graphics, CreateItem(monitor, isWindow: false), info.Bounds, frameArrived)
+            ? new LiveCapture(graphics, CreateItem(monitor, isWindow: false), info.Bounds, frameArrived, cursor: cursor)
             : throw new InvalidOperationException("Монитор отключён");
     }
 
     /// <param name="interval">Не присылать кадры чаще; null — без ограничения.</param>
     /// <returns>null, если Windows не разрешает снимать это окно.</returns>
-    public static LiveCapture? OfWindow(GraphicsDevice graphics, nint window, NativeRect bounds, AutoResetEvent frameArrived, TimeSpan? interval = null)
+    public static LiveCapture? OfWindow(GraphicsDevice graphics, nint window, NativeRect bounds, AutoResetEvent frameArrived, TimeSpan? interval = null, bool cursor = false)
     {
         try
         {
-            return new LiveCapture(graphics, CreateItem(window, isWindow: true), bounds, frameArrived, interval);
+            return new LiveCapture(graphics, CreateItem(window, isWindow: true), bounds, frameArrived, interval, cursor);
         }
         catch (Exception error) when (error is COMException or ArgumentException or InvalidOperationException && !graphics.IsLost)
         {
             return null;
         }
     }
+
+    /// <summary>Окно закрыто или монитор отключён. Вызывается в чужом потоке.</summary>
+    public event Action? Closed;
 
     /// <summary>Положение на общем рабочем столе. Окно двигается, поэтому его положение обновляют снаружи.</summary>
     public NativeRect Bounds { get; set; }
@@ -203,6 +207,8 @@ public sealed unsafe partial class LiveCapture : IDisposable
         return false;
     }
 
+    private void OnItemClosed(GraphicsCaptureItem sender, object args) => Closed?.Invoke();
+
     private void OnFrameArrived(Direct3D11CaptureFramePool sender, object args)
     {
         try
@@ -296,6 +302,7 @@ public sealed unsafe partial class LiveCapture : IDisposable
     public void Dispose()
     {
         _pool.FrameArrived -= OnFrameArrived;
+        _item.Closed -= OnItemClosed;
         _session.Dispose();
         _pool.Dispose();
         _captureDevice.Dispose();

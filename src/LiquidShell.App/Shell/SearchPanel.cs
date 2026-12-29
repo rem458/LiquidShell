@@ -1,6 +1,9 @@
 using System.Diagnostics;
 using System.IO;
 using LiquidShell.Core.Agenda;
+using LiquidShell.Core.Festive;
+using LiquidShell.Core.Notes;
+using LiquidShell.Core.WindowSets;
 using LiquidShell.Core.Search;
 using LiquidShell.Core.Settings;
 using LiquidShell.Native;
@@ -62,8 +65,10 @@ internal sealed class SearchPanel : GlassPanel
         [
             (Tr("Заблокировать экран"), Glyphs.Lock, ShellController.LockScreen), (Tr("Не беспокоить"), Glyphs.Moon, () => shell.SetQuiet(!shell.IsQuiet)),
             (Tr("Тёмная тема"), Glyphs.Moon, () => SetDark(true)), (Tr("Светлая тема"), Glyphs.Brightness, () => SetDark(false)),
-            (Tr("Пипетка"), Glyphs.Pipette, shell.PickColor), (Tr("Буфер обмена"), Glyphs.Clipboard, shell.ToggleClipboard),
+            (Tr("Записать экран"), Glyphs.Record, shell.Recording.Toggle), (Tr("Пипетка"), Glyphs.Pipette, shell.PickColor), (Tr("Буфер обмена"), Glyphs.Clipboard, shell.ToggleClipboard),
             (Tr("Показать рабочий стол"), Glyphs.Monitor, shell.ToggleDesktop), (Tr("Обзор окон"), Glyphs.Apps, shell.ToggleOverview),
+            (Tr("Об этом компьютере"), Glyphs.Computer, shell.About.Show), (Tr("Новогоднее оформление"), Glyphs.Snowflake, shell.Festive.Toggle),
+            (Tr("Заметки"), Glyphs.Note, shell.Notes.Open), (Tr("Новая заметка"), Glyphs.Note, shell.Notes.Create),
             (Tr("Настройки LiquidShell"), Glyphs.Settings, shell.OpenSettings),
         ];
         _delay = Host.Every(0.12, FindFiles);
@@ -165,7 +170,13 @@ internal sealed class SearchPanel : GlassPanel
                     _shell.Dock.Bounce(app.Id);
                     _shell.Launch(app);
                 })));
-            if (!AgendaQuery.IsRequest(query))
+            if (query.Length >= 2)
+            {
+                results.AddRange(_shell.Notes.Book.Search(query).Take(3)
+                    .Select(note => new Result(note.Title, Tr("Заметка"), Glyphs.Note, null, () => _shell.Notes.Show(note))));
+            }
+
+            if (!AgendaQuery.IsRequest(query) && !WindowSetQuery.IsRequest(query) && NoteQuery.Parse(query) is null && EventQuery.Rest(query) is null)
             {
                 AddTask(results, query); // после программ: «python 3.12» — это программа, а не дело на 3 декабря
             }
@@ -210,6 +221,35 @@ internal sealed class SearchPanel : GlassPanel
                 () => _shell.Launch(SiteSearch.AddressOf(site, text))));
         }
 
+        if (WindowSetQuery.Parse(query) is { } name)
+        {
+            results.Add(name.Length > 0
+                ? new(name, Tr("Запомнить открытые окна"), Glyphs.Layout, null, () => _shell.WindowSets.Remember(name))
+                : new(Tr("Напишите название: «запомнить окна как учёба»"), Tr("Набор окон"), Glyphs.Layout, null, () => { }));
+        }
+
+        results.AddRange(AppSearch.Find(query, _shell.WindowSets.Book.Items, set => set.Name).Take(2)
+            .Select(set => new Result(set.Name, Trf($"Набор, {WindowSets.CountText(set.Windows.Count)}"), Glyphs.Layout, null, () => _shell.WindowSets.Restore(set))));
+
+        if (NoteQuery.Parse(query) is { } note)
+        {
+            results.Add(new(note, Tr("Записать заметку"), Glyphs.Note, null, () => _shell.Notes.Add(note)));
+        }
+
+        if (Holidays.IsNewYearQuestion(query))
+        {
+            var left = Holidays.UntilNewYear(DateTime.Now);
+            var days = (int)left.TotalDays;
+            results.Add(new(
+                days > 0 ? Trf($"До Нового года {days} {Plural(days, "день", "дня", "дней")}") : Trf($"До Нового года {QuickLook.TimeText(left)}"),
+                Tr("Отсчёт"), Glyphs.Snowflake, null, () => { }));
+        }
+
+        if (EventQuery.Rest(query) is { } wish)
+        {
+            AddEvent(results, wish);
+        }
+
         if (AgendaQuery.IsRequest(query))
         {
             if (!AddTask(results, query))
@@ -245,6 +285,25 @@ internal sealed class SearchPanel : GlassPanel
         {
             results.Add(new(value.ToString("#,0.##########", Texts.Culture), Tr("Скопировать результат"), Glyphs.Calculator, null,
                 () => System.Windows.Clipboard.SetText(value.ToString("0.##########", Texts.Culture))));
+        }
+    }
+
+    /// <summary>«отсчёт экзамен 12 января»: остров будет показывать, сколько осталось дней.</summary>
+    private void AddEvent(List<Result> results, string text)
+    {
+        var lively = _shell.Host.Settings.Shell.Lively;
+        if (EventQuery.Parse(text, DateTime.Now) is { } found)
+        {
+            var days = Holidays.Describe(Holidays.DaysUntil(found.Date, DateTime.Now) ?? 0);
+            results.Add(new($"{found.Name} — {days}", Tr("Начать отсчёт"), Glyphs.Calendar, null, () => _shell.Festive.SetEvent(found.Name, found.Date)));
+        }
+        else if (lively.EventName.Length > 0)
+        {
+            results.Add(new(lively.EventName, Tr("Убрать отсчёт"), Glyphs.Calendar, null, () => _shell.Festive.SetEvent("", null)));
+        }
+        else
+        {
+            results.Add(new(Tr("Напишите событие и день: «отсчёт экзамен 12 января»"), Tr("Отсчёт"), Glyphs.Calendar, null, () => { }));
         }
     }
 

@@ -252,7 +252,11 @@ internal sealed class Island : GlassPanel
 
     private bool HasListeners => Options.Privacy && (Listeners.Count > 0 || IsMicrophoneMuted);
 
-    private bool HasAny => HasMusic || HasTimer || HasListeners || Downloads.Count > 0 || _files.Count > 0;
+    private Awaited? Awaited => _shell.Festive.Awaited;
+
+    private bool IsRecording => _shell.Recording is { IsOn: true };
+
+    private bool HasAny => IsRecording || Awaited is not null || HasMusic || HasTimer || HasListeners || Downloads.Count > 0 || _files.Count > 0;
 
     private int CurrentLine => _shell.Media.Track is { } track ? Math.Max(0, Core.Media.Lyrics.IndexAt(_shell.Lyrics.Lines, track.CurrentPosition + TimeSpan.FromSeconds(0.2))) : 0;
 
@@ -267,7 +271,7 @@ internal sealed class Island : GlassPanel
 
         _notes.RemoveAll(item => item.Until < DateTime.UtcNow);
         var note = _notes.Count > 0 ? _notes[^1].Note : null;
-        var view = !Options.Enabled ? View.None
+        var view = !Options.Enabled || _shell.ClockScreen is { IsOpen: true } ? View.None
             : DateTime.UtcNow < _offered ? View.Offer
             : note?.Key == VolumeKey && _expanded ? View.Volume
             : note is not null && !(_expanded && note.Click is null && HasAny) ? View.Note
@@ -504,6 +508,12 @@ internal sealed class Island : GlassPanel
     private List<Part> Parts()
     {
         List<Func<bool, Part>> found = [];
+        if (IsRecording)
+        {
+            var time = _shell.Recording.Time;
+            found.Add(_ => TextPart(Glyphs.Record, time, Red, new string('0', time.Length)));
+        }
+
         if (HasMusic)
         {
             found.Add(MusicPart);
@@ -529,6 +539,13 @@ internal sealed class Island : GlassPanel
         if (_files.Count > 0)
         {
             found.Add(full => TextPart(Glyphs.Folder, full ? FilesText(_files.Count) : $"{_files.Count}", Theme.Text));
+        }
+
+        if (Awaited is { } awaited)
+        {
+            // Цифры отсчёта меняются каждую секунду, а капсула не должна дрожать
+            var widest = awaited.Glyph == Glyphs.Snowflake ? string.Concat(awaited.Text.Select(symbol => char.IsDigit(symbol) ? '0' : symbol)) : null;
+            found.Add(full => TextPart(awaited.Glyph, full && widest is null ? $"{awaited.Title} {awaited.Text}" : awaited.Text, Theme.Accent, widest));
         }
 
         List<Part> parts = [.. found.Take(2).Select((create, index) => create(index == 0))];
@@ -580,6 +597,8 @@ internal sealed class Island : GlassPanel
     }
 
     private Color4 Orange => Theme.Rgb(Theme.IsDark ? 0xFF9F0A : 0xB23C00);
+
+    private Color4 Red => Theme.Rgb(Theme.IsDark ? 0xFF453A : 0xD70015);
 
     private Color4 ListenerColor => Theme.Rgb(IsMicrophoneMuted ? 0xFF453A : Listeners.Any(user => user.IsCamera) ? 0x30D158 : 0xFF9F0A);
 
@@ -647,7 +666,7 @@ internal sealed class Island : GlassPanel
         }
         else if (note.Glyph.Length > 0)
         {
-            if (note.Glyph[0] is >= '\uE000' and <= '\uF8FF')
+            if (note.Glyph[0] is >= '\uE000' and <= '\uF8FF' || note.Glyph == Glyphs.Snowflake)
             {
                 canvas.Glyph(note.Glyph, icon, 13f, note.Tint ?? Theme.Text);
             }
@@ -717,6 +736,11 @@ internal sealed class Island : GlassPanel
     private List<(float Height, Action<Canvas, Box> Draw)> Sections()
     {
         List<(float, Action<Canvas, Box>)> sections = [];
+        if (IsRecording)
+        {
+            sections.Add((52f, DrawRecording));
+        }
+
         if (HasMusic)
         {
             sections.Add((PlayerView.Height + (_shell.Lyrics.Lines.Count > 0 ? (3f * LineHeight) + 16f : 0f), DrawMusic));
@@ -748,6 +772,11 @@ internal sealed class Island : GlassPanel
         if (_files.Count > 0)
         {
             sections.Add((TileSize + 58f, DrawFiles));
+        }
+
+        if (Awaited is { } awaited)
+        {
+            sections.Add((52f, (canvas, box) => DrawAwaited(canvas, box, awaited)));
         }
 
         return sections;
@@ -801,6 +830,29 @@ internal sealed class Island : GlassPanel
             canvas.Fill(more, 15f, Equals(Hover, (key, "минута")) ? Theme.ControlStrong : Theme.Control);
             canvas.Text(Tr("+1 мин"), more, 12f, Theme.Text, FontWeight.Medium, Align.Center);
             Zone(more, (key, "минута"), extend);
+        }
+    }
+
+    private void DrawRecording(Canvas canvas, Box box)
+    {
+        canvas.Text(_shell.Recording.Time, new Box(box.X + Side, box.Y + 4f, 140f, 28f), 22f, Red, FontWeight.SemiBold);
+        canvas.Text(Tr("Запись экрана"), new Box(box.X + Side, box.Y + 30f, 190f, 16f), 11f, Theme.Secondary);
+        var stop = new Box(box.Right - Side - 92f, box.CenterY - 15f, 92f, 30f);
+        canvas.Fill(stop, 15f, Equals(Hover, "запись стоп") ? Theme.Fade(Red, 0.85f) : Red);
+        canvas.Glyph(Glyphs.Stop, new Box(stop.X + 12f, stop.Y, 16f, stop.Height), 11f, Theme.White(1f));
+        canvas.Text(Tr("Стоп"), new Box(stop.X + 30f, stop.Y, stop.Width - 40f, stop.Height), 12.5f, Theme.White(1f), FontWeight.SemiBold, Align.Center);
+        Zone(stop, "запись стоп", _shell.Recording.Stop);
+    }
+
+    private void DrawAwaited(Canvas canvas, Box box, Awaited awaited)
+    {
+        canvas.Glyph(awaited.Glyph, new Box(box.X + Side, box.Y, 24f, box.Height), 19f, Theme.Accent);
+        var text = new Box(box.X + Side + 36f, box.Y + 5f, box.Width - (2f * Side) - 76f, 25f);
+        canvas.Text(awaited.Text, text, 18f, Theme.Text, FontWeight.SemiBold);
+        canvas.Text(awaited.Title, text with { Y = box.Y + 30f, Height = 16f }, 11f, Theme.Secondary);
+        if (awaited.Glyph != Glyphs.Snowflake)
+        {
+            Round(canvas, box.Right - Side - 15f, box.CenterY, Glyphs.Close, "событие убрать", () => _shell.Festive.SetEvent("", null));
         }
     }
 

@@ -294,7 +294,7 @@ public sealed partial class ShellTests
 
         int FindCity(App.Settings.SettingsWindow settings)
         {
-            for (var i = 0; i < 9; i++)
+            for (var i = 0; i < 10; i++)
             {
                 settings.OpenSection(i);
                 if (CityBox(settings) is not null)

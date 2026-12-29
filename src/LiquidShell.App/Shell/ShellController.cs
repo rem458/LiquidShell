@@ -162,10 +162,37 @@ internal sealed class ShellController : IDisposable
     /// <summary>Файл с делами. Без него они живут, пока работает программа.</summary>
     public string? AgendaFile { get; init; }
 
+    /// <summary>Файл с наборами окон.</summary>
+    public string? WindowSetsFile { get; init; }
+
+    /// <summary>Файл с заметками. Без него они живут, пока работает программа.</summary>
+    public string? NotesFile { get; init; }
+
     /// <summary>Обновления программы; null, если их не бывает.</summary>
     public Updater? Updates { get; init; }
 
     public Screenshots Shots { get; private set; } = null!;
+
+    /// <summary>Снег, гирлянда, отсчёт и салют.</summary>
+    public Festive Festive { get; private set; } = null!;
+
+    public Sounds Sounds { get; private set; } = null!;
+
+    public NotesPanel Notes { get; private set; } = null!;
+
+    public WindowSets WindowSets { get; private set; } = null!;
+
+    public ClockScreen ClockScreen { get; private set; } = null!;
+
+    public TimedWallpaper Wallpapers { get; private set; } = null!;
+
+    private string _wallpaper = "";
+
+    public Recording Recording { get; private set; } = null!;
+
+    public SystemMenu SystemMenu { get; private set; } = null!;
+
+    public AboutPanel About { get; private set; } = null!;
 
     /// <summary>Включён ли в Windows режим «Не беспокоить».</summary>
     public bool IsQuiet { get; private set; }
@@ -258,7 +285,16 @@ internal sealed class ShellController : IDisposable
         Lyrics = new SongLyrics(this);
         Timers = new Countdowns(this);
         Agenda = new Agenda(this, AgendaFile);
+        Sounds = new Sounds(this);
         Snap = new SnapAssist(this); // раньше остальных: подсказка лежит под всеми панелями
+        Festive = new Festive(this);
+        Wallpapers = new TimedWallpaper(this, _journal);
+        if (!Host.IsHeadless)
+        {
+            _wallpaper = Wallpaper.Stamp();
+            Host.Every(2, WatchWallpaper);
+        }
+
         Notice = new NoticePanel(Host);
         TrayPanel = new TrayPanel(this);
         Notifications = new NotificationPanel(this);
@@ -267,6 +303,16 @@ internal sealed class ShellController : IDisposable
         Dock = new Dock(this);
         Effects = new WindowEffects(this);
         Launchpad = new Launchpad(this);
+        Notes = new NotesPanel(this, NotesFile);
+        SystemMenu = new SystemMenu(this);
+        About = new AboutPanel(this);
+        Recording = new Recording(this);
+        Recording.Changed += () =>
+        {
+            Island.Refresh();
+            TopBar.Invalidate();
+        };
+        WindowSets = new WindowSets(this, WindowSetsFile);
         Search = new SearchPanel(this);
         Switcher = new WindowSwitcher(this);
         Clipboard = new ClipboardPanel(this);
@@ -281,6 +327,7 @@ internal sealed class ShellController : IDisposable
         Shots = new Screenshots(this);
         WeatherPanel = new WeatherPanel(this);
         Picker = new ColorPicker(this);
+        ClockScreen = new ClockScreen(this);
         Island = new Island(this);
         Sources = new IslandSources(this);
         Focus = new FocusMode(this);
@@ -349,7 +396,8 @@ internal sealed class ShellController : IDisposable
                 () => PostIfResponsive(Look.Peek),
                 () => Host.Post(() => Effects.Expect(Win32.GetForegroundWindow())),
                 () => Sources.ExpectCapsLock(), () => Sources.ExpectLayout(), () => PostIfResponsive(PickColor),
-                number => PostIfResponsive(() => Dock.Press(number)), () => PostIfResponsive(ToggleSearch)));
+                number => PostIfResponsive(() => Dock.Press(number)), () => PostIfResponsive(ToggleSearch),
+                () => PostIfResponsive(ToggleNotes), () => PostIfResponsive(Recording.Toggle)));
             _selection = new DesktopSelection(() => Host.Post(ClosePanels), _log);
             _mouse = new DesktopMouseHook(point => PostIfResponsive(() => DesktopMenu.Show(point)), _selection, point => Host.Post(() => Effects.ExpectAt(point)));
             _cursorTimer = Host.Every(1, ReplaceCursors);
@@ -405,6 +453,8 @@ internal sealed class ShellController : IDisposable
         Island.StopSound();
         ReturnMicrophones();
         Effects.Dispose();
+        Festive.Dispose();
+        Recording.Dispose();
         Focus.Dispose();
         ReturnSnap();
         ReturnCursors();
@@ -466,11 +516,30 @@ internal sealed class ShellController : IDisposable
         TopBar.Place();
         Dock.Place();
         Widgets.Place();
+        Festive.Apply();
+        Wallpapers.Apply();
+        Notes.Place();
         Island.Refresh();
         if (_cursors)
         {
             _cursorTimer!.Restart(); // размер курсора зависит от масштаба экрана
         }
+    }
+
+    /// <summary>О картинке, поставленной через параметры или другой программой, Windows сообщает не всегда: смотрим сами.</summary>
+    private void WatchWallpaper()
+    {
+        if (!Host.IsSuspended && Wallpaper.Stamp() is var stamp && stamp != _wallpaper)
+        {
+            RefreshWallpaper();
+        }
+    }
+
+    private void RefreshWallpaper()
+    {
+        _wallpaper = Wallpaper.Stamp();
+        Host.RefreshWallpaper();
+        Host.ReadTint();
     }
 
     private void OnPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
@@ -495,8 +564,7 @@ internal sealed class ShellController : IDisposable
         {
             Host.Post(() =>
             {
-                Host.RefreshWallpaper();
-                Host.ReadTint();
+                RefreshWallpaper();
                 Host.Apply(Host.Settings); // сменилась тема или обои
             });
         }
@@ -532,6 +600,7 @@ internal sealed class ShellController : IDisposable
         }
 
         _activeWindow = window;
+        Dock.Answer(window);
         Focus.Follow(window);
         Remember(window);
         Apps.Refresh();
@@ -621,6 +690,7 @@ internal sealed class ShellController : IDisposable
             ClosePanels();
             Volume.Close();
             Picker.Close();
+            ClockScreen.Close();
             Switcher.Cancel();
             Snap.Stop();
             Shots.Thumbnail.Close();
@@ -683,6 +753,9 @@ internal sealed class ShellController : IDisposable
             case CornerAction.LockScreen:
                 LockScreen();
                 break;
+            case CornerAction.ClockScreen:
+                ClockScreen.Open();
+                break;
         }
     }
 
@@ -734,6 +807,12 @@ internal sealed class ShellController : IDisposable
         Search.Toggle();
     }
 
+    public void ToggleNotes()
+    {
+        ClosePanels();
+        Notes.Toggle();
+    }
+
     public void ToggleClipboard()
     {
         if (Clipboard.IsOpen)
@@ -771,6 +850,19 @@ internal sealed class ShellController : IDisposable
     }
 
     public void Launch(InstalledApp app) => Launch(app.Location);
+
+    /// <summary>Открывает файл этой программой, а если её исполняемый файл неизвестен — той, что назначена в Windows.</summary>
+    public void OpenWith(InstalledApp app, string file)
+    {
+        if (app.FilePath is { } program && program.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && !Directory.Exists(file))
+        {
+            Launch(program, $"\"{file}\"");
+        }
+        else
+        {
+            Launch(file);
+        }
+    }
 
     /// <summary>
     /// Запускает программу от имени активного окна, как панель задач. Панели фокус не получают,
@@ -937,8 +1029,13 @@ internal sealed class ShellController : IDisposable
     internal void CheckPower()
     {
         const int low = 20;
+        var before = Host.Economy;
         Host.SetEconomy(!Host.Settings.Shell.BatterySaver || ReadBattery() is not { IsCharging: false } battery ? PowerEconomy.None
             : battery.IsSaving || battery.Percent <= low ? PowerEconomy.Still : PowerEconomy.Slow);
+        if (before != Host.Economy)
+        {
+            Festive.Apply();
+        }
     }
 
     private void CheckSchedules()
@@ -1253,6 +1350,7 @@ internal sealed class ShellController : IDisposable
         if (Host.Settings.Shell.Island is not { Enabled: true, Volume: true })
         {
             Volume.Change(key);
+            Sounds.Play(Core.Media.Sound.Tick);
             return;
         }
 
@@ -1264,6 +1362,8 @@ internal sealed class ShellController : IDisposable
         {
             ChangeVolume(key == VolumeKey.Up ? 0.02f : -0.02f);
         }
+
+        Sounds.Play(Core.Media.Sound.Tick);
 
         if (!ControlCenter.IsOpen) // там громкость и так видна
         {
@@ -1305,6 +1405,9 @@ internal sealed class ShellController : IDisposable
             _journal.ForgetMicrophones();
         }
     }
+
+    /// <summary>Показывает заставку сразу; вызывается из окна настроек.</summary>
+    public void ShowClockScreen() => Host.Post(ClockScreen.Open);
 
     public void PickColor()
     {
@@ -1391,7 +1494,7 @@ internal sealed class ShellController : IDisposable
             ? new KeyboardOptions(
                 options.ReplaceStart, options.ReplaceQuickSettings, options.AppSwitcher, options.ReplaceClipboard,
                 options.ReplaceNotifications, options.VolumeIndicator || options.Island is { Enabled: true, Volume: true }, options.Overview, options.QuickLook,
-                options.ColorPicker, options.DockKeys, options.ReplaceSearch)
+                options.ColorPicker, options.DockKeys, options.ReplaceSearch, options.Lively.NotesKey, options.Lively.RecordKey)
             : options is { AppSwitcher: true, SwitcherInGames: true } ? new KeyboardOptions(Switcher: true) : null);
         ApplyTray();
         _corners.Enable(OwnsDesktop && active);
@@ -1412,6 +1515,8 @@ internal sealed class ShellController : IDisposable
             ReturnSnap();
         }
 
+        Festive.Apply();
+        Wallpapers.Apply();
         _mouse?.Enable(active && options.DesktopMenu, active && options.DesktopFrame, active && options.WindowEffects);
         ApplyCursors();
         Toasts.Enable(OwnsDesktop && active && options.GlassToasts);

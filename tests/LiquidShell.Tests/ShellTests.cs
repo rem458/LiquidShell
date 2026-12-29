@@ -146,7 +146,7 @@ public sealed partial class ShellTests(ITestOutputHelper output) : IDisposable
             File.WriteAllText(Path.Combine(files, $"Документ с длинным названием {i}.txt"), "текст");
         }
 
-        shell.Stack.Show(files, "Загрузки", FolderStack.Read(files).Entries, null, 1250f, shell.Host.ScreenHeight - 90f);
+        shell.Stack.Show(files, "Загрузки", FolderStack.Read(files).Entries, null, new DockAnchor(1250f, shell.Host.ScreenHeight - 90f, DockSide.Bottom));
         Assert.Equal(12, shell.Stack.Count);
         stage.Snapshot($"{mode}-папка", shell.TopBar, shell.Dock, shell.Stack);
         shell.Popups.CloseAll();
@@ -183,7 +183,7 @@ public sealed partial class ShellTests(ITestOutputHelper output) : IDisposable
             using var stage = new Stage(this, new AppSettings { Appearance = mode });
             var window = new SettingsWindow(stage.Shell, () => { });
             var content = (FrameworkElement)window.Content;
-            for (var section = 0; section < 9; section++)
+            for (var section = 0; section < 10; section++)
             {
                 window.OpenSection(section);
                 content.Measure(new Size(820, 640));

@@ -36,11 +36,12 @@ public enum PointerAction
 /// Так тень не мешает щёлкать по тому, что находится под ней.
 /// Создавать и использовать панель нужно в потоке с очередью сообщений.
 /// </summary>
-public sealed unsafe class OverlayWindow : IDisposable
+public sealed unsafe partial class OverlayWindow : IDisposable
 {
     private const string ClassName = "LiquidShell.Overlay";
     private const nint Topmost = -1;
     private const nint ArrowCursor = 32512;
+    private const uint WmSetCursor = 0x0020;
 
     private static readonly Dictionary<nint, OverlayWindow> Instances = [];
     private static bool _registered;
@@ -56,6 +57,7 @@ public sealed unsafe class OverlayWindow : IDisposable
     private bool _disposed;
     private DropTarget? _drop;
     private NativePoint? _dragged;
+    private uint _shellMessage;
 
     /// <param name="activatable">Может ли панель получать фокус клавиатуры.</param>
     public OverlayWindow(string title, NativeRect panel, int padding, bool activatable)
@@ -104,6 +106,9 @@ public sealed unsafe class OverlayWindow : IDisposable
     /// <summary>В буфере обмена новое содержимое. Приходит после <see cref="WatchClipboard"/>.</summary>
     public event Action? ClipboardChanged;
 
+    /// <summary>Чужое окно мигает и просит внимания. Приходит после <see cref="WatchAttention"/>.</summary>
+    public event Action<nint>? AttentionAsked;
+
     /// <summary>Изменился масштаб экрана.</summary>
     public event Action? DpiChanged;
 
@@ -141,6 +146,13 @@ public sealed unsafe class OverlayWindow : IDisposable
     public string? DropPath { get; set; }
 
     public void WatchClipboard() => ClipboardWatch.Subscribe(_input);
+
+    /// <summary>Замечать окна, которые просят внимания.</summary>
+    public void WatchAttention()
+    {
+        _shellMessage = RegisterWindowMessage("SHELLHOOK");
+        RegisterShellHookWindow(_input);
+    }
 
     /// <summary>Замечать файлы, которые несут над панелью.</summary>
     public void WatchDrag()
@@ -222,6 +234,9 @@ public sealed unsafe class OverlayWindow : IDisposable
         }
     }
 
+    /// <summary>Над панелью курсор не виден.</summary>
+    public bool HidesCursor { get; set; }
+
     /// <summary>Поднимает панель над остальными.</summary>
     public void BringToFront()
     {
@@ -274,6 +289,17 @@ public sealed unsafe class OverlayWindow : IDisposable
 
     private nint Handle(uint message, nuint wParam, nint lParam)
     {
+        const nuint flash = 0x8006;
+        if (message == _shellMessage && message != 0)
+        {
+            if (wParam == flash)
+            {
+                AttentionAsked?.Invoke(lParam);
+            }
+
+            return 0;
+        }
+
         switch (message)
         {
             case Win32.WmLButtonDown:
@@ -322,6 +348,10 @@ public sealed unsafe class OverlayWindow : IDisposable
                 Pointer?.Invoke(new PointerEvent(
                     PointerAction.Wheel, cursor.X - bounds.Left, cursor.Y - bounds.Top, (short)((nint)wParam >> 16)));
                 return 0;
+
+            case WmSetCursor when HidesCursor:
+                Win32.SetCursor(0);
+                return 1;
 
             case Win32.WmMouseActivate when !_activatable:
                 return Win32.MouseNoActivate;
@@ -412,9 +442,25 @@ public sealed unsafe class OverlayWindow : IDisposable
         }
 
         _disposed = true;
+        if (_shellMessage != 0)
+        {
+            DeregisterShellHookWindow(_input);
+        }
+
         _drop?.Dispose();
         Instances.Remove(_input);
         Win32.DestroyWindow(_view);
         Win32.DestroyWindow(_input);
     }
+
+    [LibraryImport("user32.dll", EntryPoint = "RegisterWindowMessageW", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial uint RegisterWindowMessage(string name);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool RegisterShellHookWindow(nint window);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool DeregisterShellHookWindow(nint window);
 }

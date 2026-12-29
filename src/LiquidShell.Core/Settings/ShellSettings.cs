@@ -18,6 +18,7 @@ public enum CornerAction
     Launchpad,
     Notifications,
     LockScreen,
+    ClockScreen,
 }
 
 /// <summary>Поведение строки меню, Dock и клавиш.</summary>
@@ -113,6 +114,11 @@ public sealed record ShellSettings
 
     /// <summary>Остров в центре строки меню.</summary>
     public IslandSettings Island { get; init; } = new();
+
+    /// <summary>Праздник, звуки, запись экрана и заметки.</summary>
+    public LivelySettings Lively { get; init; } = new();
+
+    public LookSettings Look { get; init; } = new();
 
     /// <summary>Стекло и подсветка слегка перенимают главный цвет обоев.</summary>
     public bool WallpaperTint { get; init; } = true;
@@ -217,6 +223,8 @@ public sealed record ShellSettings
         QuietTo = Hour(QuietTo),
         WeatherCity = (WeatherCity ?? "").Trim(),
         Island = Island ?? new IslandSettings(),
+        Lively = (Lively ?? new LivelySettings()).Normalized(),
+        Look = (Look ?? new LookSettings()).Normalized(),
         TopLeftCorner = Known(TopLeftCorner),
         TopRightCorner = Known(TopRightCorner),
         BottomLeftCorner = Known(BottomLeftCorner),
@@ -226,7 +234,7 @@ public sealed record ShellSettings
     };
 
     public bool Equals(ShellSettings? other) =>
-        other is not null && Key == other.Key && Extras == other.Extras && Additions == other.Additions && Island == other.Island
+        other is not null && Key == other.Key && Extras == other.Extras && Additions == other.Additions && Island == other.Island && Lively == other.Lively && Look == other.Look
         && (DockFolders ?? []).SequenceEqual(other.DockFolders ?? []) && (Pinned ?? []).SequenceEqual(other.Pinned ?? [])
         && LaunchpadHidden.SequenceEqual(other.LaunchpadHidden) && LaunchpadShown.SequenceEqual(other.LaunchpadShown)
         && LaunchpadAdded.SequenceEqual(other.LaunchpadAdded) && LaunchpadFolders.SequenceEqual(other.LaunchpadFolders) && Commands.SequenceEqual(other.Commands)

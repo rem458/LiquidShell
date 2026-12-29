@@ -1,5 +1,8 @@
 using System.Numerics;
+using System.Text.RegularExpressions;
+using LiquidShell.Core.Settings;
 using LiquidShell.Rendering.Composition;
+using SharpGen.Runtime;
 using Vortice.Direct2D1;
 using Vortice.Direct3D11;
 using Vortice.DirectWrite;
@@ -42,11 +45,34 @@ internal enum Align
 internal sealed record Pixels(int Width, int Height, byte[] Data);
 
 /// <summary>Текст, уже разложенный по строкам.</summary>
-internal sealed class Paragraph(IDWriteTextLayout layout) : IDisposable
+internal sealed class Paragraph(string text, IDWriteTextLayout layout) : IDisposable
 {
     public IDWriteTextLayout Layout => layout;
 
     public float Height { get; } = layout.Metrics.Height;
+
+    /// <summary>Место курсора перед знаком с этим номером.</summary>
+    public Box PlaceOf(int position)
+    {
+        layout.HitTestTextPosition((uint)position, false, out var x, out var y, out var metrics);
+        return new Box(x, y, 0f, metrics.Height);
+    }
+
+    /// <summary>Ближайшее к точке место между знаками.</summary>
+    public int PositionAt(float x, float y)
+    {
+        layout.HitTestPoint(x, y, out var trailing, out _, out var metrics);
+        var position = (int)metrics.TextPosition;
+        return trailing && !(position < text.Length && text[position] == '\n') ? Math.Min(text.Length, position + (int)metrics.Length) : position;
+    }
+
+    /// <summary>Прямоугольники, которые занимает часть текста: по одному на строку.</summary>
+    public IEnumerable<Box> RangeOf(int start, int length)
+    {
+        var parts = new HitTestMetrics[layout.Metrics.LineCount + 8];
+        layout.HitTestTextRange((uint)start, (uint)length, 0f, 0f, parts, out var count).CheckError();
+        return parts.Take((int)count).Select(part => new Box(part.Left, part.Top, part.Width, part.Height));
+    }
 
     public void Dispose() => layout.Dispose();
 }
@@ -55,21 +81,59 @@ internal sealed class Paragraph(IDWriteTextLayout layout) : IDisposable
 /// Рисование текста, фигур и значков. Один экземпляр на поток оболочки:
 /// форматы текста и загруженные картинки общие для всех панелей.
 /// </summary>
-internal sealed class Canvas(GraphicsDevice graphics) : IDisposable
+internal sealed partial class Canvas(GraphicsDevice graphics) : IDisposable
 {
     private const string TextFont = "Segoe UI Variable Text";
     private const string DisplayFont = "Segoe UI Variable Display";
     private const string CodeFont = "Cascadia Mono";
     private const string IconFont = "Segoe Fluent Icons";
 
+    private const float InterScale = 0.95f; // буквы Inter крупнее при том же размере
+
     private readonly IDWriteFactory _writer = DWrite.DWriteCreateFactory<IDWriteFactory>();
     private readonly Dictionary<(string Font, float Size, FontWeight Weight, Align Align, bool Wrap), IDWriteTextFormat> _formats = [];
     private readonly Dictionary<Pixels, ID2D1Bitmap> _images = [];
     private readonly Dictionary<(string Text, float Size, FontWeight Weight), float> _widths = [];
+    private PanelFontFile? _inter;
+    private IDWriteTypography? _evenDigits;
+    private bool _usesInter;
     private ID2D1DeviceContext _context = null!;
     private ID2D1SolidColorBrush? _brush;
     private ID2D1PathGeometry? _drop;
     private Matrix3x2 _base;
+
+    /// <summary>Выбирает шрифт всех надписей. Если свой шрифт не загрузился, остаётся шрифт Windows.</summary>
+    /// <returns>false, если шрифт загрузить не удалось.</returns>
+    public bool UseFont(PanelFont font)
+    {
+        var wanted = font == PanelFont.Inter;
+        if (wanted == _usesInter)
+        {
+            return true;
+        }
+
+        if (wanted && _inter is null)
+        {
+            try
+            {
+                _inter = new PanelFontFile(_writer, AppFont.Read());
+            }
+            catch (Exception error) when (error is SharpGenException or InvalidOperationException)
+            {
+                return false;
+            }
+        }
+
+        _usesInter = wanted;
+        foreach (var format in _formats.Values)
+        {
+            format.Dispose();
+        }
+
+        _formats.Clear();
+        _widths.Clear();
+        return true;
+    }
 
     /// <summary>Начинает рисование панели. Координаты отсчитываются от её левого верхнего угла.</summary>
     public void Begin(CompositionSurface surface, Vector2 origin, float scale)
@@ -120,6 +184,14 @@ internal sealed class Canvas(GraphicsDevice graphics) : IDisposable
         _context.FillRoundedRectangle(new RoundedRectangle(box.ToRectangle(), radius, radius), Brush(color));
     }
 
+    /// <summary>Заливка, которая плавно меняет цвет сверху вниз.</summary>
+    public void Gradient(Box box, float radius, Color4 top, Color4 bottom)
+    {
+        using var stops = _context.CreateGradientStopCollection([new GradientStop(0f, top), new GradientStop(1f, bottom)]);
+        using var brush = _context.CreateLinearGradientBrush(new LinearGradientBrushProperties(new Vector2(box.X, box.Y), new Vector2(box.X, box.Bottom)), stops);
+        _context.FillRoundedRectangle(new RoundedRectangle(box.ToRectangle(), radius, radius), brush);
+    }
+
     public void Stroke(Box box, float radius, Color4 color, float width = 1f)
     {
         var inner = box.Inset(width / 2f, width / 2f);
@@ -154,6 +226,15 @@ internal sealed class Canvas(GraphicsDevice graphics) : IDisposable
         _context.Transform = _base;
     }
 
+    /// <summary>Мягкое пятно, которое от середины к краям сходит на нет.</summary>
+    public void Shade(float x, float y, float radiusX, float radiusY, Color4 color)
+    {
+        using var stops = _context.CreateGradientStopCollection(
+            [new GradientStop(0f, color), new GradientStop(0.6f, color), new GradientStop(1f, new Color4(color.R, color.G, color.B, 0f))]);
+        using var brush = _context.CreateRadialGradientBrush(new RadialGradientBrushProperties(new Vector2(x, y), default, radiusX, radiusY), stops);
+        _context.FillRectangle(new Box(x - radiusX, y - radiusY, 2f * radiusX, 2f * radiusY).ToRect(), brush);
+    }
+
     public void Line(float x1, float y1, float x2, float y2, Color4 color, float width = 1f) =>
         _context.DrawLine(new Vector2(x1, y1), new Vector2(x2, y2), Brush(color), width);
 
@@ -162,7 +243,19 @@ internal sealed class Canvas(GraphicsDevice graphics) : IDisposable
         string text, Box box, float size, Color4 color, FontWeight weight = FontWeight.Normal, Align align = Align.Left,
         bool wrap = false)
     {
-        if (text.Length > 0 && box.Width > 0f)
+        if (text.Length == 0 || box.Width <= 0f)
+        {
+            return;
+        }
+
+        if (HasTicking(text))
+        {
+            using var layout = Layout(text, size, weight, align, wrap, box.Width, box.Height);
+            _context.PushAxisAlignedClip(box.ToRect(), AntialiasMode.PerPrimitive);
+            _context.DrawTextLayout(new Vector2(box.X, box.Y), layout, Brush(color), DrawTextOptions.EnableColorFont);
+            _context.PopAxisAlignedClip();
+        }
+        else
         {
             _context.DrawText(
                 text, Format(size >= 20f ? DisplayFont : TextFont, size, weight, align, wrap), box.ToRect(), Brush(color),
@@ -170,7 +263,62 @@ internal sealed class Canvas(GraphicsDevice graphics) : IDisposable
         }
     }
 
-    public void Glyph(string glyph, Box box, float size, Color4 color) => _context.DrawText(
+    /// <summary>
+    /// Часы и таймеры: в Inter цифры разной ширины, и строка дёргалась бы каждую секунду.
+    /// Для таких строк включаются цифры одной ширины.
+    /// </summary>
+    private bool HasTicking(string text) => _usesInter && Time().IsMatch(text);
+
+    [GeneratedRegex(@"\d:\d\d")]
+    private static partial Regex Time();
+
+    private IDWriteTextLayout Layout(string text, float size, FontWeight weight, Align align, bool wrap, float width, float height)
+    {
+        var layout = _writer.CreateTextLayout(text, Format(size >= 20f ? DisplayFont : TextFont, size, weight, align, wrap), width, height);
+        if (HasTicking(text))
+        {
+            if (_evenDigits is null)
+            {
+                _evenDigits = _writer.CreateTypography();
+                _evenDigits.AddFontFeature(new FontFeature { NameTag = FontFeatureTag.TabularFigures, Parameter = 1 });
+            }
+
+            layout.SetTypography(_evenDigits, new TextRange(0, (uint)text.Length));
+        }
+
+        return layout;
+    }
+
+    public void Glyph(string glyph, Box box, float size, Color4 color)
+    {
+        if (glyph == Glyphs.Snowflake)
+        {
+            Snowflake(box.CenterX, box.CenterY, size * 0.52f, color);
+            return;
+        }
+
+        DrawGlyph(glyph, box, size, color);
+    }
+
+    private void Snowflake(float x, float y, float radius, Color4 color)
+    {
+        var width = Math.Max(1.1f, radius * 0.17f);
+        for (var i = 0; i < 6; i++)
+        {
+            var angle = (i * MathF.PI / 3f) + (MathF.PI / 6f);
+            var (ray, fork) = (Point(angle, radius), Point(angle, radius * 0.52f));
+            Line(x, y, ray.X, ray.Y, color, width);
+            foreach (var side in (float[])[-1f, 1f])
+            {
+                var (dx, dy) = (MathF.Cos(angle + (side * 0.95f)) * radius * 0.36f, MathF.Sin(angle + (side * 0.95f)) * radius * 0.36f);
+                Line(fork.X, fork.Y, fork.X + dx, fork.Y + dy, color, width);
+            }
+        }
+
+        (float X, float Y) Point(float angle, float distance) => (x + (MathF.Cos(angle) * distance), y + (MathF.Sin(angle) * distance));
+    }
+
+    private void DrawGlyph(string glyph, Box box, float size, Color4 color) => _context.DrawText(
         glyph, Format(IconFont, size, FontWeight.Normal, Align.Center, false), box.ToRect(), Brush(color),
         DrawTextOptions.None, Vortice.DCommon.MeasuringMode.Natural);
 
@@ -187,8 +335,7 @@ internal sealed class Canvas(GraphicsDevice graphics) : IDisposable
             _widths.Clear();
         }
 
-        using var layout = _writer.CreateTextLayout(
-            text, Format(size >= 20f ? DisplayFont : TextFont, size, weight, Align.Left, false), 10000f, 1000f);
+        using var layout = Layout(text, size, weight, Align.Left, wrap: false, 10000f, 1000f);
         return _widths[(text, size, weight)] = layout.Metrics.WidthIncludingTrailingWhitespace;
     }
 
@@ -252,8 +399,9 @@ internal sealed class Canvas(GraphicsDevice graphics) : IDisposable
     }
 
     /// <summary>Готовит длинный текст: раскладка по строкам считается один раз, а не каждый кадр.</summary>
-    public Paragraph CreateParagraph(string text, float size, float width) =>
-        new(_writer.CreateTextLayout(text, Format(CodeFont, size, FontWeight.Normal, Align.Left, true), width, float.MaxValue));
+    /// <param name="plain">Обычный шрифт вместо моноширинного.</param>
+    public Paragraph CreateParagraph(string text, float size, float width, bool plain = false) =>
+        new(text, _writer.CreateTextLayout(text, Format(plain ? TextFont : CodeFont, size, FontWeight.Normal, Align.Left, true), width, float.MaxValue));
 
     public void Paragraph(Paragraph paragraph, float x, float y, Color4 color) =>
         _context.DrawTextLayout(new Vector2(x, y), paragraph.Layout, Brush(color), DrawTextOptions.EnableColorFont);
@@ -283,7 +431,9 @@ internal sealed class Canvas(GraphicsDevice graphics) : IDisposable
             return format;
         }
 
-        format = _writer.CreateTextFormat(font, weight, FontStyle.Normal, FontStretch.Normal, size);
+        format = _usesInter && font != CodeFont && font != IconFont
+            ? _writer.CreateTextFormat(AppFont.Name, _inter!.Collection, weight, FontStyle.Normal, FontStretch.Normal, size * InterScale, "")
+            : _writer.CreateTextFormat(font, weight, FontStyle.Normal, FontStretch.Normal, size);
         format.ParagraphAlignment = wrap ? ParagraphAlignment.Near : ParagraphAlignment.Center;
         format.TextAlignment = align switch
         {
@@ -318,6 +468,8 @@ internal sealed class Canvas(GraphicsDevice graphics) : IDisposable
             format.Dispose();
         }
 
+        _evenDigits?.Dispose();
+        _inter?.Dispose();
         _writer.Dispose();
     }
 }

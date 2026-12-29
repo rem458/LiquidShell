@@ -128,7 +128,7 @@ public sealed unsafe class PlayerSound : IDisposable
         }
     }
 
-    private static IAudioClient Open(int process, bool except)
+    internal static IAudioClient Open(int process, bool except)
     {
         const ushort blob = 65;
         var target = new LoopbackTarget { Kind = 1, Process = process, Except = except ? 1 : 0 };

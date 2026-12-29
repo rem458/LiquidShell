@@ -90,6 +90,7 @@ internal sealed partial class Screenshots
         if (!_shell.Host.IsSuspended)
         {
             _taken = DateTime.UtcNow;
+            _shell.Sounds.Play(Core.Media.Sound.Shutter);
             Thumbnail.Show(picture, keep: false);
         }
     }
@@ -196,6 +197,8 @@ internal sealed class ShotThumbnail : GlassPanel
     private readonly ShellController _shell;
     private readonly ShellTimer _hide;
     private Pixels? _picture;
+    private string? _video;
+    private string _length = "";
     private bool _keep;
     private bool _dragging;
     private (float X, float Y)? _press;
@@ -222,6 +225,20 @@ internal sealed class ShotThumbnail : GlassPanel
 
     /// <param name="keep">На снимке есть пометки: не прятать его, пока пользователь не решит сам.</param>
     public void Show(Pixels picture, bool keep)
+    {
+        _video = null;
+        Place(picture, keep);
+    }
+
+    /// <summary>Показывает готовую запись экрана.</summary>
+    /// <param name="length">Длительность, готовая надпись.</param>
+    public void Show(Pixels picture, string video, string length)
+    {
+        (_video, _length) = (video, length);
+        Place(picture, keep: false);
+    }
+
+    private void Place(Pixels picture, bool keep)
     {
         Release();
         (_picture, _keep) = (picture, keep);
@@ -262,8 +279,25 @@ internal sealed class ShotThumbnail : GlassPanel
         Zone(new Box(0f, 0f, Area.Width, Area.Height), "снимок", () =>
         {
             Close();
-            _shell.Shots.Editor.Edit(picture, resume: _keep);
+            if (_video is { } video)
+            {
+                _shell.Look.ShowOver(video, Native.Win32.GetForegroundWindow());
+            }
+            else
+            {
+                _shell.Shots.Editor.Edit(picture, resume: _keep);
+            }
         }, drag: (x, y) => Pull(picture, x, y), released: () => _press = null);
+        if (_video is not null)
+        {
+            canvas.Circle(body.CenterX, body.CenterY, 19f, Theme.Black(0.55f));
+            canvas.Glyph(Glyphs.Play, Box.Centered(body.CenterX + 1f, body.CenterY, 30f, 30f), 15f, Theme.White(1f));
+            var width = canvas.Measure(_length, 11.5f, Vortice.DirectWrite.FontWeight.SemiBold) + 14f;
+            var time = new Box(body.Right - width - 6f, body.Bottom - 26f, width, 20f);
+            canvas.Fill(time, 7f, Theme.Black(0.6f));
+            canvas.Text(_length, time, 11.5f, Theme.White(1f), Vortice.DirectWrite.FontWeight.SemiBold, Align.Center);
+        }
+
         if (Hover is not null)
         {
             var close = new Box(10f, 10f, 22f, 22f);
@@ -283,7 +317,8 @@ internal sealed class ShotThumbnail : GlassPanel
         }
 
         (_dragging, _press) = (true, null);
-        Host.Background(() => DragFolder.Save(Screenshots.ToPng(picture)), file =>
+        var video = _video;
+        Host.Background(() => video ?? DragFolder.Save(Screenshots.ToPng(picture)), file =>
         {
             var taken = false;
             try

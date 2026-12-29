@@ -517,8 +517,11 @@ internal sealed class WindowPreviews : GlassPanel
 
     internal int LiveCount => _cards.Count(card => card.Thumbnail is not null);
 
-    /// <param name="edge">Верх панели, а если она стоит над чем-то — её низ.</param>
-    public void Show(RunningApp app, int selected, float center, float edge, bool above = false)
+    /// <summary>Показывает миниатюры под точкой.</summary>
+    public void Show(RunningApp app, int selected, float center, float top) => Show(app, selected, new DockAnchor(center, top, DockSide.Bottom), under: true);
+
+    /// <param name="under">Панель стоит под точкой, а не над ней.</param>
+    public void Show(RunningApp app, int selected, DockAnchor anchor, bool under = false)
     {
         _selected = selected;
         var isSame = _app?.App == app.App
@@ -533,7 +536,7 @@ internal sealed class WindowPreviews : GlassPanel
         }
         else
         {
-            Arrange(app, center, edge, above);
+            Arrange(app, anchor, under);
         }
 
         Invalidate();
@@ -549,14 +552,15 @@ internal sealed class WindowPreviews : GlassPanel
         }
     }
 
-    private void Arrange(RunningApp app, float center, float edge, bool above)
+    private void Arrange(RunningApp app, DockAnchor anchor, bool under)
     {
         Release();
         var windows = app.Windows.Take(Limit).ToList();
         var thumbnails = windows.ConvertAll(window => Host.IsHeadless ? null : WindowGrid.Picture(Window.View, window.Handle));
         var (places, size) = WindowGrid.Pack(
-            thumbnails.ConvertAll(WindowGrid.Ratio), (Host.ScreenWidth * 0.92f) - (2f * Side),
-            (above ? edge - TopBar.Height : Host.ScreenHeight - edge) - (2f * Side) - 12f, 2f * Inset, Inset + TitleHeight, _maxPicture);
+            thumbnails.ConvertAll(WindowGrid.Ratio),
+            (anchor.Side switch { DockSide.Left => Host.ScreenWidth - anchor.X, DockSide.Right => anchor.X, _ => Host.ScreenWidth } * 0.92f) - (2f * Side),
+            (under ? Host.ScreenHeight - anchor.Y : (anchor.Side == DockSide.Bottom ? anchor.Y : Host.ScreenHeight) - TopBar.Height) - (2f * Side) - 12f, 2f * Inset, Inset + TitleHeight, _maxPicture);
         for (var i = 0; i < windows.Count; i++)
         {
             var picture = places[i] with { X = places[i].X + Side, Y = places[i].Y + Side + TitleHeight };
@@ -566,9 +570,8 @@ internal sealed class WindowPreviews : GlassPanel
 
         var width = Math.Max(size.X + (2f * Side), 180f);
         var height = size.Y + (2f * Side);
-        SetArea(new Box(
-            MathF.Round(Math.Clamp(center - (width / 2f), 8f, Math.Max(8f, Host.ScreenWidth - width - 8f))),
-            MathF.Round(above ? edge - height : edge), width, height));
+        var place = anchor.Place(width, height, Host.ScreenWidth, Host.ScreenHeight);
+        SetArea(under ? place with { Y = MathF.Round(anchor.Y) } : place);
     }
 
     protected override void Draw(Canvas canvas)

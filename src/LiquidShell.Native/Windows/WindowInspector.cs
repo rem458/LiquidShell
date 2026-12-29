@@ -86,14 +86,22 @@ public static unsafe class WindowInspector
         }
     }
 
+    /// <summary>
+    /// Процесс самой программы. Окна приложений из Магазина держит общий процесс, а приложение находится внутри.
+    /// </summary>
+    /// <param name="exact">Не отдавать общий процесс вместо неизвестного: завершать его нельзя.</param>
+    /// <returns>0, если процесс неизвестен.</returns>
+    public static int ProcessOf(nint window, bool exact = false)
+    {
+        var isFrame = ClassName(window) == "ApplicationFrameWindow";
+        var inner = isFrame ? Win32.FindWindowEx(window, 0, "Windows.UI.Core.CoreWindow", null) : 0;
+        return isFrame && inner == 0 && exact || Win32.GetWindowThreadProcessId(inner != 0 ? inner : window, out var processId) == 0 ? 0 : processId;
+    }
+
     /// <summary>Имя файла программы, которой принадлежит окно, или null.</summary>
     public static string? ProcessName(nint window)
     {
-        // Окна приложений из Магазина держит общий процесс, а само приложение находится внутри
-        var inner = ClassName(window) == "ApplicationFrameWindow"
-            ? Win32.FindWindowEx(window, 0, "Windows.UI.Core.CoreWindow", null)
-            : 0;
-        if (Win32.GetWindowThreadProcessId(inner != 0 ? inner : window, out var processId) == 0)
+        if (ProcessOf(window) is not (not 0 and var processId))
         {
             return null;
         }

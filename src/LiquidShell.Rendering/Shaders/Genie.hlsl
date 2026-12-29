@@ -8,13 +8,21 @@ Texture2D Source : register(t0);
 cbuffer GenieConstants : register(b0)
 {
     float4 Frame;   // окно в покое: левый, верхний, правый, нижний край
-    float4 Spot;    // значок: левый, правый край, высота
+    float4 Spot;    // значок: левый, правый край, высота; сторона: 0 — снизу, 1 — справа, 2 — слева
     float4 Motion;  // изгиб, низ окна, сдвиг, непрозрачность
 };
 
 float4 GeniePS(FullscreenInput input) : SV_Target
 {
+    // Если Dock сбоку, экран поворачивается так, чтобы значок всегда был «внизу»
     float2 place = input.Position.xy;
+    bool side = Spot.w > 0.5;
+    bool mirrored = Spot.w > 1.5;
+    if (side)
+    {
+        place = float2(place.y, mirrored ? -place.x : place.x);
+    }
+
     float top = Frame.y + Motion.z;
     float bottom = max(Motion.y + Motion.z, top + 1.0);
     float curve = smoothstep(0.0, 1.0, saturate((place.y - Frame.y) / max(Spot.z - Frame.y, 1.0))) * Motion.x;
@@ -36,7 +44,8 @@ float4 GeniePS(FullscreenInput input) : SV_Target
     [unroll]
     for (int i = 0; i < 8; i++)
     {
-        color += Source.SampleLevel(LinearClamp, float2(uv.x + ((i + 0.5) / 8.0 - 0.5) * span, uv.y), 0);
+        float2 at = float2(uv.x + ((i + 0.5) / 8.0 - 0.5) * span, uv.y);
+        color += Source.SampleLevel(LinearClamp, side ? float2(mirrored ? 1.0 - at.y : at.y, at.x) : at, 0);
     }
 
     return color / 8.0 * cover * Motion.w;
