@@ -44,6 +44,10 @@ internal sealed class Island : GlassPanel
     private const float OpenWidth = 340f;
     private const float Side = 14f;
     private const float LineHeight = 22f;
+    private const float LyricSize = 13.5f;
+
+    /// <summary>Сколько рядов текста песни видно сразу.</summary>
+    private const int LyricRows = 3;
     private const float TileSize = 52f;
     private const int MaxTiles = 5;
     private const double Tact = 0.1;
@@ -59,6 +63,8 @@ internal sealed class Island : GlassPanel
     private readonly Spring _height = new(CompactHeight, response: 0.38, damping: 0.82);
     private readonly Spring _fade = new(1, response: 0.3, damping: 1);
     private readonly Spring _line = new(0, response: 0.45, damping: 1);
+    private readonly List<(IReadOnlyList<string> Rows, int Top)> _rows = [];
+    private (IReadOnlyList<LyricLine>, PanelFont)? _rowsKey;
     private readonly List<(IslandNote Note, DateTime Until)> _notes = [];
     private readonly List<string> _files = [];
     private readonly Dictionary<string, Pixels?> _pictures = [];
@@ -743,7 +749,7 @@ internal sealed class Island : GlassPanel
 
         if (HasMusic)
         {
-            sections.Add((PlayerView.Height + (_shell.Lyrics.Lines.Count > 0 ? (3f * LineHeight) + 16f : 0f), DrawMusic));
+            sections.Add((PlayerView.Height + (_shell.Lyrics.Lines.Count > 0 ? (LyricRows * LineHeight) + 16f : 0f), DrawMusic));
         }
 
         if (HasTimer)
@@ -797,24 +803,61 @@ internal sealed class Island : GlassPanel
             return;
         }
 
-        var text = new Box(place.X + Side, place.Y + PlayerView.Height + 4f, place.Width - (2f * Side), 3f * LineHeight);
+        var text = new Box(place.X + Side, place.Y + PlayerView.Height + 4f, place.Width - (2f * Side), LyricRows * LineHeight);
+        LayOut(canvas, lines, text.Width);
         canvas.PushClip(text);
-        var now = (float)_line.Value;
-        for (var i = Math.Max(0, (int)now - 2); i < Math.Min(lines.Count, now + 3f); i++)
+        var now = Math.Clamp((float)_line.Value, 0f, lines.Count - 1);
+        var (from, to) = ((int)now, Math.Min((int)now + 1, lines.Count - 1));
+        var shift = Start(from) + ((Start(to) - Start(from)) * (now - from));
+        for (var i = Math.Max(0, from - LyricRows); i < lines.Count && _rows[i].Top - shift < LyricRows; i++)
         {
-            var line = lines[i];
-            var box = text with { Y = text.Y + ((i - now + 1f) * LineHeight), Height = LineHeight };
+            var (rows, top) = _rows[i];
             var near = Math.Clamp(1f - Math.Abs(i - now), 0f, 1f);
-            canvas.Text(
-                line.Text.Length == 0 ? "♪" : line.Text, box, 13.5f, Theme.Fade(Theme.Text, 0.38f + (0.62f * near)),
-                near > 0.5f ? FontWeight.SemiBold : FontWeight.Normal, Align.Center);
-            if (_shell.Media.Track?.CanSeek == true && box.Y > text.Y - 4f && box.Bottom < text.Bottom + 4f)
+            for (var k = 0; k < rows.Count; k++)
             {
-                Zone(box, ("строка", i), () => _shell.Media.Seek(line.Time));
+                var box = text with { Y = text.Y + ((top + k - shift) * LineHeight), Height = LineHeight };
+                if (box.Bottom <= text.Y || box.Y >= text.Bottom)
+                {
+                    continue;
+                }
+
+                canvas.Text(
+                    rows[k], box, LyricSize, Theme.Fade(Theme.Text, 0.38f + (0.62f * near)),
+                    near > 0.5f ? FontWeight.SemiBold : FontWeight.Normal, Align.Center);
+                if (_shell.Media.Track?.CanSeek == true && box.Y > text.Y - 4f && box.Bottom < text.Bottom + 4f)
+                {
+                    var time = lines[i].Time;
+                    Zone(box, ("строка", i, k), () => _shell.Media.Seek(time));
+                }
             }
         }
 
         canvas.PopClip();
+
+        // Короткую строку видно между соседними, длинная занимает их место
+        float Start(int line) => _rows[line].Top - (_rows[line].Rows.Count == 1 ? 1f : 0f);
+    }
+
+    /// <summary>Раскладывает строки песни по рядам; заново — только для новой песни или шрифта.</summary>
+    private void LayOut(Canvas canvas, IReadOnlyList<LyricLine> lines, float width)
+    {
+        var key = (lines, Host.Settings.Shell.Look.Font);
+        if (_rowsKey == key)
+        {
+            return;
+        }
+
+        _rowsKey = key;
+        _rows.Clear();
+        var top = 0;
+        foreach (var line in lines)
+        {
+            // Ряды общие для обеих толщин, иначе слова прыгали бы, когда строка становится текущей
+            var rows = line.Text.Length == 0 ? ["♪"]
+                : LineBreaker.Split(line.Text, width, LyricRows, part => canvas.Measure(part, LyricSize, FontWeight.SemiBold));
+            _rows.Add((rows, top));
+            top += rows.Count;
+        }
     }
 
     private void DrawTime(Canvas canvas, Box box, string time, string title, bool paused, object key, Action toggle, Action? extend, Action stop)

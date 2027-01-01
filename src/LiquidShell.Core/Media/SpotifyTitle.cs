@@ -8,8 +8,29 @@ public sealed class SpotifyTitle
 {
     private const string Dash = " - ";
 
+    /// <summary>Сколько заголовок и Windows должны расходиться: сразу после паузы один из них всегда отстаёт.</summary>
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(2);
+
+    private DateTime? _differs;
     private (string Title, string Artist)? _stale;
     private (string Title, string Artist) _real;
+
+    /// <summary>
+    /// Звучит ли музыка. Бывает, что Spotify забывает сообщить об этом Windows, но название песни
+    /// стоит в заголовке, только пока она играет.
+    /// </summary>
+    /// <param name="playing">Что знает Windows.</param>
+    public bool IsPlaying(bool playing, string? window, DateTime now)
+    {
+        if (playing || !IsSong(window?.Trim() ?? ""))
+        {
+            _differs = null;
+            return playing;
+        }
+
+        _differs ??= now;
+        return now - _differs >= Patience;
+    }
 
     /// <param name="title">Название, которое знает Windows.</param>
     /// <param name="artist">Исполнитель, которого знает Windows.</param>

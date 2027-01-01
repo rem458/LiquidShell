@@ -284,6 +284,63 @@ public sealed partial class ShellTests
         Assert.Equal(("лбтд", "кис-кис", false), spotify.Check("лбтд", "кис-кис", null)); // окна нет
     }
 
+    [Fact]
+    public void Spotify_играет_если_песня_стоит_в_заголовке()
+    {
+        var spotify = new SpotifyTitle();
+        var now = new DateTime(2027, 1, 1, 15, 40, 0);
+        Assert.True(spotify.IsPlaying(true, "Spotify Premium", now));
+        Assert.False(spotify.IsPlaying(false, "Дора - Засыпать", now)); // сразу после паузы заголовок мог отстать
+        Assert.False(spotify.IsPlaying(false, "Дора - Засыпать", now.AddSeconds(1)));
+        Assert.True(spotify.IsPlaying(false, "Дора - Засыпать", now.AddSeconds(2.5)));
+        Assert.False(spotify.IsPlaying(false, "Spotify Premium", now.AddSeconds(3)));
+        Assert.False(spotify.IsPlaying(false, "Дора - Засыпать", now.AddSeconds(4))); // отсчёт начался заново
+        Assert.False(spotify.IsPlaying(false, null, now.AddSeconds(9)));
+    }
+
+    [Fact]
+    public void Показывается_тот_проигрыватель_который_звучит()
+    {
+        PlayerState music = new("Spotify.exe", true), silent = new("Spotify.exe", false), voice = new("Telegram", true), old = new("Telegram", false);
+        Assert.Equal(0, PlayerState.Choose([music, old], "Telegram", "Telegram")); // голосовое кончилось, а главным остался мессенджер
+        Assert.Equal(1, PlayerState.Choose([silent, voice], "Telegram", "Spotify.exe"));
+        Assert.Equal(0, PlayerState.Choose([silent, old], "Telegram", "Spotify.exe")); // все молчат: остаётся прежний
+        Assert.Equal(1, PlayerState.Choose([silent, old], "Telegram", null));
+        Assert.Equal(1, PlayerState.Choose([music, voice], "Telegram", "Spotify.exe"));
+        Assert.Equal(-1, PlayerState.Choose([], "Telegram", null));
+    }
+
+    [Fact]
+    public void Длинная_строка_песни_делится_на_ровные_ряды()
+    {
+        static float Measure(string text) => text.Length;
+        Assert.Equal(["Короткая"], LineBreaker.Split("Короткая", 20, 3, Measure));
+        Assert.Equal([""], LineBreaker.Split("", 20, 3, Measure));
+        Assert.Equal(["Даже когда я просила", "тебя, я просила остаться"], LineBreaker.Split("Даже когда я просила тебя, я просила остаться", 42, 3, Measure));
+        var rows = LineBreaker.Split("раз два три четыре пять шесть семь восемь девять десять", 12, 3, Measure);
+        Assert.Equal(3, rows.Count);
+        Assert.Equal("раз два три четыре пять шесть семь восемь девять десять", string.Join(" ", rows));
+        Assert.Equal(["ОченьДлинноеСловоБезПробелов"], LineBreaker.Split("ОченьДлинноеСловоБезПробелов", 10, 3, Measure));
+    }
+
+    [Fact]
+    public void Длинные_строки_песни_видно_целиком() => RunSta(() =>
+    {
+        const string song = "[00:10.00]Спасибо, что был всегда рядом\n[00:20.00]Даже когда я просила тебя, я просила оставить меня\n[00:30.00]Спасибо, что был всегда рядом\n"
+            + "[00:40.00]Эта строка ещё длиннее: в ней столько слов, что двух рядов ей не хватает и приходится занимать все три сразу\n[00:50.00]Конец";
+        using var stage = new Stage(this, new AppSettings { Appearance = AppearanceMode.Dark });
+        var shell = stage.Shell;
+        foreach (var (second, name) in (ReadOnlySpan<(double, string)>)[(11, "короткая"), (21, "длинная"), (31, "после-длинной"), (41, "три-ряда"), (51, "конец")])
+        {
+            shell.Media.SetSample(Track(second), null);
+            shell.Lyrics.SetSample(song);
+            shell.Island.Expand(true);
+            shell.Island.Settle();
+            Assert.True(shell.Island.IsOpen);
+            stage.Snapshot($"строки-песни-{name}", shell.Island);
+        }
+    });
+
     /// <summary>Источник песен, который отвечает тем, что ему велели.</summary>
     private sealed class FakePlayer : IMediaSource
     {
@@ -327,6 +384,26 @@ public sealed partial class ShellTests
         player.Now = Track() with { Title = "Вторая" }; // событие не пришло: программа переспрашивает сама
         Wait(() => media is { Track.IsFixed: false, Cover: not null });
         Assert.Equal(2, player.Covers);
+
+        void Wait(Func<bool> ready) => stage.Pump(() =>
+        {
+            stage.Shell.Host.RunTimers();
+            return ready();
+        });
+    });
+
+    [Fact]
+    public void Песня_появляется_и_без_события_от_Windows() => RunSta(() =>
+    {
+        using var stage = new Stage(this, new AppSettings());
+        var player = new FakePlayer { Now = Track(playing: false) };
+        using var media = new MediaModel(stage.Shell.Host) { Connect = _ => player };
+        media.Enable(true);
+        Wait(() => media.Track is not null);
+        Assert.False(media.IsVisible); // программу только что запустили, а музыка стоит
+
+        player.Now = Track();
+        Wait(() => media.IsVisible);
 
         void Wait(Func<bool> ready) => stage.Pump(() =>
         {

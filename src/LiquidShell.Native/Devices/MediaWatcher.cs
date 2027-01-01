@@ -58,7 +58,12 @@ public sealed class MediaWatcher : IMediaSource
     private readonly GlobalSystemMediaTransportControlsSessionManager _manager;
     private GlobalSystemMediaTransportControlsSession? _session;
     private readonly SpotifyTitle _spotify = new();
+    private const string Spotify = "Spotify";
+
     private nint _spotifyWindow;
+    private (string Title, DateTimeOffset Since) _windowSong;
+    private bool _isWindowOnly;
+    private bool _renew;
     private bool _disposed;
 
     /// <param name="changed">Сменилась песня, проигрыватель или пауза. Вызывается в чужом потоке.</param>
@@ -67,18 +72,28 @@ public sealed class MediaWatcher : IMediaSource
         _changed = changed;
         _manager = GlobalSystemMediaTransportControlsSessionManager.RequestAsync().AsTask().GetAwaiter().GetResult();
         _manager.CurrentSessionChanged += OnSessionChanged;
+        _manager.SessionsChanged += OnSessionsChanged;
         Follow(_manager.GetCurrentSession());
     }
 
     public MediaTrack? Read()
     {
+        var window = ReadSpotifyWindow();
+        var sings = _spotify.IsPlaying(false, window, DateTime.UtcNow);
+        Choose(sings);
+        if (_isWindowOnly)
+        {
+            return ReadWindowSong(window!);
+        }
+
         if (_session is not { } session)
         {
             return null;
         }
 
+        var isSpotify = IsSpotifySession(session);
         var properties = session.TryGetMediaPropertiesAsync().AsTask().GetAwaiter().GetResult();
-        if (string.IsNullOrWhiteSpace(properties?.Title))
+        if (string.IsNullOrWhiteSpace(properties?.Title) && !(isSpotify && sings))
         {
             return null;
         }
@@ -89,20 +104,58 @@ public sealed class MediaWatcher : IMediaSource
             throw new InvalidOperationException("проигрыватель меняет песню");
         }
 
-        var (title, artist, isFixed) = (properties.Title.Trim(), properties.Artist?.Trim() ?? "", false);
-        if (session.SourceAppUserModelId?.Contains("Spotify", StringComparison.OrdinalIgnoreCase) == true)
+        var (title, artist, isFixed) = (properties?.Title?.Trim() ?? "", properties?.Artist?.Trim() ?? "", false);
+        if (isSpotify)
         {
-            (title, artist, isFixed) = _spotify.Check(title, artist, ReadSpotifyWindow());
+            (title, artist, isFixed) = _spotify.Check(title, artist, window);
         }
 
         return new MediaTrack(
             title, artist,
-            playback.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing,
+            IsPlaying(playback) || (isSpotify && sings),
             timeline.Position - timeline.StartTime, timeline.EndTime - timeline.StartTime, timeline.LastUpdatedTime,
             controls.IsPlaybackPositionEnabled)
         {
-            Album = isFixed ? "" : properties.AlbumTitle?.Trim() ?? "", IsFixed = isFixed, Source = session.SourceAppUserModelId ?? "",
+            Album = isFixed ? "" : properties?.AlbumTitle?.Trim() ?? "", IsFixed = isFixed, Source = session.SourceAppUserModelId ?? "",
         };
+    }
+
+    private static bool IsPlaying(GlobalSystemMediaTransportControlsSessionPlaybackInfo? playback) =>
+        playback?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+
+    private static bool IsSpotifySession(GlobalSystemMediaTransportControlsSession session) =>
+        session.SourceAppUserModelId?.Contains(Spotify, StringComparison.OrdinalIgnoreCase) == true;
+
+    /// <summary>
+    /// Выбирает проигрыватель, который звучит. Windows считает главным последний, с которым что-то делали:
+    /// после голосового сообщения им остаётся мессенджер, хотя музыка уже играет дальше.
+    /// </summary>
+    private void Choose(bool spotifySings)
+    {
+        var sessions = _manager.GetSessions();
+        var current = _manager.GetCurrentSession()?.SourceAppUserModelId;
+        var players = sessions.Select(item => new PlayerState(
+            item.SourceAppUserModelId ?? "", IsPlaying(item.GetPlaybackInfo()) || (spotifySings && IsSpotifySession(item)))).ToList();
+        _isWindowOnly = spotifySings && !sessions.Any(IsSpotifySession) && !players.Exists(player => player.IsPlaying);
+        var place = PlayerState.Choose(players, current, _session?.SourceAppUserModelId);
+        var next = place < 0 ? null : sessions[place];
+        if (_renew || next?.SourceAppUserModelId != _session?.SourceAppUserModelId)
+        {
+            _renew = false;
+            Follow(next);
+        }
+    }
+
+    /// <summary>Spotify играет, но в Windows его нет совсем: знаем только название.</summary>
+    private MediaTrack ReadWindowSong(string window)
+    {
+        if (_windowSong.Title != window)
+        {
+            _windowSong = (window, DateTimeOffset.Now);
+        }
+
+        var (title, artist, _) = _spotify.Check("", "", window);
+        return new MediaTrack(title, artist, true, TimeSpan.Zero, TimeSpan.Zero, _windowSong.Since, false) { IsFixed = true, Source = Spotify };
     }
 
     /// <summary>Заголовок окна с песней; у свёрнутого и спрятанного в трей Spotify он тоже меняется.</summary>
@@ -138,17 +191,33 @@ public sealed class MediaWatcher : IMediaSource
         return stream.Size == 0 ? null : ClipboardHistory.Decode(stream, size, size);
     }
 
-    public void TogglePlay() => _session?.TryTogglePlayPauseAsync().AsTask().GetAwaiter().GetResult();
+    public void TogglePlay() => Command(0xB3, session => session.TryTogglePlayPauseAsync().AsTask().GetAwaiter().GetResult());
 
-    public void Next() => _session?.TrySkipNextAsync().AsTask().GetAwaiter().GetResult();
+    public void Next() => Command(0xB0, session => session.TrySkipNextAsync().AsTask().GetAwaiter().GetResult());
 
-    public void Previous() => _session?.TrySkipPreviousAsync().AsTask().GetAwaiter().GetResult();
+    public void Previous() => Command(0xB1, session => session.TrySkipPreviousAsync().AsTask().GetAwaiter().GetResult());
+
+    /// <param name="key">Клавиша проигрывателя: она работает и тогда, когда Windows о нём не знает.</param>
+    private void Command(byte key, Action<GlobalSystemMediaTransportControlsSession> action)
+    {
+        if (_isWindowOnly)
+        {
+            Keyboard.Press(key);
+        }
+        else if (_session is { } session)
+        {
+            action(session);
+        }
+    }
 
     public void Seek(TimeSpan position) => _session?.TryChangePlaybackPositionAsync(position.Ticks).AsTask().GetAwaiter().GetResult();
 
-    private void OnSessionChanged(GlobalSystemMediaTransportControlsSessionManager sender, CurrentSessionChangedEventArgs args)
+    private void OnSessionChanged(GlobalSystemMediaTransportControlsSessionManager sender, CurrentSessionChangedEventArgs args) => _changed();
+
+    /// <summary>Проигрыватель могли перезапустить: прежняя связь с ним уже не работает.</summary>
+    private void OnSessionsChanged(GlobalSystemMediaTransportControlsSessionManager sender, SessionsChangedEventArgs args)
     {
-        Follow(sender.GetCurrentSession());
+        _renew = true;
         _changed();
     }
 
@@ -183,6 +252,7 @@ public sealed class MediaWatcher : IMediaSource
     {
         _disposed = true;
         _manager.CurrentSessionChanged -= OnSessionChanged;
+        _manager.SessionsChanged -= OnSessionsChanged;
         Follow(null);
     }
 }

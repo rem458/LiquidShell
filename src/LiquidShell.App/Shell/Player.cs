@@ -11,6 +11,9 @@ internal sealed class MediaModel(ShellHost host) : IDisposable
 {
     private const int CoverSize = 160;
     private const int Attempts = 5;
+    /// <summary>О части перемен проигрыватели не сообщают, поэтому изредка сверяемся сами.</summary>
+    private const double GuardPeriod = 2.5;
+
     private static readonly TimeSpan PausedVisible = TimeSpan.FromMinutes(3);
 
     private IMediaSource? _watcher;
@@ -21,6 +24,7 @@ internal sealed class MediaModel(ShellHost host) : IDisposable
     private int _failures;
     private ShellTimer? _retry;
     private ShellTimer? _recheck;
+    private ShellTimer? _guard;
 
     /// <summary>Открывает источник песен; вызывается в фоне.</summary>
     internal Func<Action, IMediaSource> Connect { get; set; } = changed => new MediaWatcher(changed);
@@ -58,6 +62,8 @@ internal sealed class MediaModel(ShellHost host) : IDisposable
             }
 
             _watcher = watcher;
+            _guard ??= host.Every(GuardPeriod, Refresh);
+            _guard.Restart();
             Refresh();
         });
     }
@@ -205,6 +211,11 @@ internal sealed class MediaModel(ShellHost host) : IDisposable
 
     private void Release()
     {
+        if (_guard is { } guard)
+        {
+            guard.Enabled = false;
+        }
+
         if (_watcher is { } watcher)
         {
             _watcher = null;
