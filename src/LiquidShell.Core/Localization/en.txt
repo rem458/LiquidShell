@@ -94,6 +94,8 @@ Dock и строка меню => Dock & Menu Bar
 Закрепить программу или убрать её из Dock можно правой кнопкой мыши. Правый щелчок по стрелке в строке меню показывает панель задач Windows. => Right-click an app to keep it in the Dock or remove it. Right-click the arrow in the menu bar to show the Windows taskbar.
 
 # Настройки: рабочий стол
+Значки остаются на своих местах => Keep desktop icons in place
+Windows переставляет их, когда меняется место на экране. LiquidShell возвращает => Windows rearranges them when the screen space changes. LiquidShell puts them back
 Обзор всех окон => Window overview
 Win + Tab: окна разлетаются живыми миниатюрами => Win + Tab spreads windows out as live previews
 Раскладка окон у краёв => Snap windows to edges

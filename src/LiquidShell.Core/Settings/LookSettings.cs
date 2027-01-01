@@ -45,6 +45,9 @@ public sealed record LookSettings
     /// <summary>В меню программы в Dock есть файлы, которые она недавно открывала.</summary>
     public bool DockRecents { get; init; } = true;
 
+    /// <summary>Возвращать значки рабочего стола на места, когда их переставит Windows.</summary>
+    public bool KeepIcons { get; init; } = true;
+
     public PanelFont Font { get; init; }
 
     public IconStyle IconStyle { get; init; }

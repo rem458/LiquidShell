@@ -165,6 +165,14 @@ internal sealed class ShellController : IDisposable
     /// <summary>Файл с наборами окон.</summary>
     public string? WindowSetsFile { get; init; }
 
+    /// <summary>Файл с местами значков рабочего стола. Без него значки остаются, куда их поставит Windows.</summary>
+    public string? IconsFile { get; init; }
+
+    /// <summary>Программу запустили вручную, а не вместе с Windows.</summary>
+    public bool StartedByUser { get; init; }
+
+    public IconKeeper? Icons { get; private set; }
+
     /// <summary>Файл с заметками. Без него они живут, пока работает программа.</summary>
     public string? NotesFile { get; init; }
 
@@ -268,6 +276,7 @@ internal sealed class ShellController : IDisposable
 
         ApplyKeys();
         ApplyTaskbar();
+        Icons?.Apply();
         CheckSchedules();
         CheckPower();
         Focus.Refresh();
@@ -361,6 +370,13 @@ internal sealed class ShellController : IDisposable
 
         _saveTimer = Host.Every(0.8, SaveSettings);
         _saveTimer.Enabled = false;
+        if (OwnsDesktop && IconsFile is not null)
+        {
+            Icons = new IconKeeper(this, IconsFile, StartedByUser, _log);
+            Icons.Begin();
+            Host.Every(1, Icons.Check);
+        }
+
         ApplyTaskbar();
         TopBar.Open();
         Dock.Open();
@@ -443,6 +459,7 @@ internal sealed class ShellController : IDisposable
     private void Release()
     {
         SystemEvents.UserPreferenceChanged -= OnPreferenceChanged;
+        Icons?.Finish();
         _keys?.Dispose();
         _mouse?.Dispose();
         _selection?.Dispose();

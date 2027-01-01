@@ -59,6 +59,9 @@ internal static class AppPaths
     /// <summary>Когда программу перезапускали после сбоев.</summary>
     public static string Restarts => Path.Combine(Data, "restarts.txt");
 
+    /// <summary>Места значков рабочего стола.</summary>
+    public static string Icons => Path.Combine(Data, "icons.json");
+
     public static string Log => Path.Combine(Data, "log.txt");
 }
 

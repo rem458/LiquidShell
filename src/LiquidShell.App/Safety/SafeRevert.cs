@@ -17,6 +17,16 @@ internal static class SafeRevert
     internal static bool LeavesTaskbar(JournalState state, bool sessionEnding) =>
         sessionEnding && state is { StartsWithWindows: true, Taskbar: not null, Damaged: false };
 
+    /// <summary>Возвращает значки рабочего стола на места. При выходе из Windows не вызывается: Проводник уже закрыт.</summary>
+    public static void ReturnIcons()
+    {
+        const int shuttingDown = 0x2000;
+        if (Win32.GetSystemMetrics(shuttingDown) == 0)
+        {
+            IconKeeper.ReturnAfterExit(AppPaths.Icons, Log.Write);
+        }
+    }
+
     /// <param name="forceTaskbar">
     /// Показать панель задач, даже если в журнале о ней нет записи.
     /// Используется при нажатии горячей клавиши.

@@ -223,6 +223,7 @@ public sealed partial class SettingsWindow : Window
     {
         var options = _settings.Shell;
         Card(
+            Row(Tr("Значки остаются на своих местах"), Tr("Windows переставляет их, когда меняется место на экране. LiquidShell возвращает"), Switch(options.Look.KeepIcons, value => ChangeShell(shell => shell with { Look = shell.Look with { KeepIcons = value } }))),
             Row(Tr("Обзор всех окон"), Tr("Win + Tab: окна разлетаются живыми миниатюрами"), Switch(options.Overview, value => ChangeShell(shell => shell with { Overview = value }))),
             Row(Tr("Раскладка окон у краёв"), Tr("Бока — половины, углы — четверти, верх — весь экран, низ — трети"), Switch(options.SnapLayouts, value => ChangeShell(shell => shell with { SnapLayouts = value }))),
             Row(Tr("Быстрый просмотр"), Tr("Пробел в Проводнике показывает картинку, видео, PDF или текст"), Switch(options.QuickLook, value => ChangeShell(shell => shell with { QuickLook = value }))));

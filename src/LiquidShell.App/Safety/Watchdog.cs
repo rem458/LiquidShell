@@ -63,6 +63,10 @@ internal static class Watchdog
                 {
                     Restart(restart);
                 }
+                else
+                {
+                    SafeRevert.ReturnIcons();
+                }
 
                 return 0;
             }

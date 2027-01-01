@@ -386,7 +386,9 @@ public static unsafe partial class DesktopView
         [PreserveSig]
         int SelectItem(int index, uint flags);
 
-        void SelectAndPositionItems();
+        [PreserveSig]
+        int SelectAndPositionItems(uint count, [MarshalAs(UnmanagedType.LPArray)] nint[] items, [MarshalAs(UnmanagedType.LPArray)] NativePoint[] points, uint flags);
+
         void SetGroupBy();
         void GetGroupBy();
         void SetViewProperty();
