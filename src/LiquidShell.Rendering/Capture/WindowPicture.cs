@@ -10,6 +10,14 @@ public sealed class WindowPicture : IDisposable
 
     internal WindowPicture(RenderTexture texture) => _texture = texture;
 
+    /// <param name="pixels">BGRA с умноженной прозрачностью, сверху вниз.</param>
+    public static WindowPicture FromPixels(GraphicsDevice graphics, int width, int height, byte[] pixels)
+    {
+        var texture = new RenderTexture(graphics.Device, (uint)width, (uint)height);
+        graphics.Context.UpdateSubresource(pixels, texture.Texture, 0, (uint)width * 4);
+        return new WindowPicture(texture);
+    }
+
     internal ID3D11ShaderResourceView View => _texture.View;
 
     /// <summary>Копирует точки в обычную память: BGRA с умноженной прозрачностью. Занимает несколько миллисекунд.</summary>

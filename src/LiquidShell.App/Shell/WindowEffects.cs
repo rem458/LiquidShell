@@ -15,8 +15,8 @@ namespace LiquidShell.App.Shell;
 /// </summary>
 internal sealed class WindowEffects : IDisposable
 {
-    private const double LeaveTime = 0.40;
-    private const double EnterTime = 0.34;
+    private const double LeaveTime = 0.55;
+    private const double EnterTime = 0.45;
     private const double RiseTime = 0.28;
     private const int Patience = 160; // мс: дольше картинку окна не ждём, иначе Dock казался бы медленным
     private const int HoverTime = 3000;

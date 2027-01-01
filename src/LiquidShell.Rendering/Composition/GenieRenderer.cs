@@ -23,7 +23,7 @@ public sealed class GenieRenderer : IDisposable
         _genie = graphics.Device.CreatePixelShader(GraphicsDevice.LoadShader("GeniePS"));
         _sampler = graphics.Device.CreateSamplerState(new SamplerDescription(
             Filter.MinMagMipLinear, TextureAddressMode.Clamp, TextureAddressMode.Clamp, TextureAddressMode.Clamp));
-        _constants = graphics.Device.CreateBuffer(new BufferDescription(48, BindFlags.ConstantBuffer));
+        _constants = graphics.Device.CreateBuffer(new BufferDescription(80, BindFlags.ConstantBuffer));
     }
 
     /// <param name="frame">Окно в покое: левый, верхний, правый, нижний край.</param>
@@ -41,10 +41,11 @@ public sealed class GenieRenderer : IDisposable
             (frame, spot.Z) = (new Vector4(frame.Y, -frame.Z, frame.W, -frame.X), -spot.Z);
         }
 
-        var shape = Genie.At(frame.Y, frame.W, spot.Z, progress);
+        var shape = Genie.At(progress);
+        var (sink, slide) = Genie.Timing(progress);
         var context = _graphics.Context;
         context.UpdateSubresource(
-            new Constants(frame, new Vector4(spot, side), new Vector4(shape.Bend, shape.Bottom, shape.Shift, shape.Opacity)), _constants);
+            new Constants(frame, new Vector4(spot, side), new Vector4((float)progress, shape.Squeeze, shape.Neck, shape.Opacity), sink, slide), _constants);
         context.ClearRenderTargetView(surface.Target, new Color4(0f, 0f, 0f, 0f));
         context.IASetInputLayout(null);
         context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
@@ -70,5 +71,5 @@ public sealed class GenieRenderer : IDisposable
         _fullscreen.Dispose();
     }
 
-    private readonly record struct Constants(Vector4 Frame, Vector4 Spot, Vector4 Motion);
+    private readonly record struct Constants(Vector4 Frame, Vector4 Spot, Vector4 Motion, Vector4 Sink, Vector4 Slide);
 }

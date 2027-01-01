@@ -7,7 +7,7 @@
     <RootNamespace>LiquidShell.App</RootNamespace>
     <UseWPF>true</UseWPF>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>2.5.3</Version>
+    <Version>2.5.4</Version>
     <Authors>rem458, Claude</Authors>
     <Company>rem458</Company>
     <Copyright>© 2026 rem458. Лицензия MIT</Copyright>
