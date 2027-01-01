@@ -226,6 +226,133 @@ public sealed partial class ShellTests
     }
 
     [Fact]
+    public void Текст_находится_у_песни_другой_длины_и_с_приписками()
+    {
+        var folder = Path.Combine(_folder, "тексты-2");
+        // Spotify называет 109 секунд, а на сайте 115; из нескольких берётся ближайшая
+        var longer = new LyricsStore(folder, address => address.Contains("/get?", StringComparison.Ordinal) ? null
+            : """[{"duration":101,"syncedLyrics":"[00:01.00]Дальше"},{"duration":115,"syncedLyrics":"[00:02.00]Она"},{"duration":142,"syncedLyrics":"[00:03.00]Акустика"}]""");
+        Assert.Equal("[00:02.00]Она", longer.Find("NIGHTLIFE", "Дора", "", 109));
+        Assert.Null(longer.Find("NIGHTLIFE", "Дора", "", 125));
+
+        var asked = new List<string>();
+        var tail = new LyricsStore(folder, address =>
+        {
+            asked.Add(Uri.UnescapeDataString(address));
+            return address.Contains("/get?", StringComparison.Ordinal) ? null
+                : asked[^1].Contains("track_name=Папик&artist_name=Дора", StringComparison.Ordinal) && !asked[^1].Contains("Yanix", StringComparison.Ordinal)
+                    ? """[{"duration":171,"syncedLyrics":"[00:02.00]Он"}]""" : "[]";
+        });
+        Assert.Equal("[00:02.00]Он", tail.Find("Папик (feat. Yanix)", "Дора, Yanix", "", 166));
+        Assert.Equal(3, asked.Count);
+
+        // Пустой файл остался от прежней версии, которая искала хуже: спрашиваем заново
+        var known = Directory.GetFiles(folder).ToHashSet();
+        new LyricsStore(folder, _ => null).Find("Старая", "Кто", "", 100);
+        File.WriteAllText(Directory.GetFiles(folder).Single(path => !known.Contains(path)), "");
+        Assert.Equal("[00:02.00]Она", longer.Find("Старая", "Кто", "", 110));
+    }
+
+    [Theory]
+    [InlineData("я не могу тебя найти (OST “Майор Гром: Игра”)", "я не могу тебя найти")]
+    [InlineData("Song - Remastered 2011", "Song")]
+    [InlineData("Song - 2011 Remaster", "Song")]
+    [InlineData("Song (feat. Someone) [Radio Edit]", "Song")]
+    [InlineData("Песня (Часть 2)", "Песня (Часть 2)")]
+    [InlineData("Up - Down", "Up - Down")]
+    [InlineData("(feat.)", "(feat.)")]
+    public void Приписки_к_названию_песни_убираются(string title, string plain) => Assert.Equal(plain, SongName.Plain(title));
+
+    [Theory]
+    [InlineData("Дора, Yanix", "Дора")]
+    [InlineData("Artist feat. Other", "Artist")]
+    [InlineData("кис-кис", "кис-кис")]
+    [InlineData("Simon & Garfunkel", "Simon & Garfunkel")]
+    public void Из_исполнителей_берётся_первый(string artist, string first) => Assert.Equal(first, SongName.FirstArtist(artist));
+
+    [Fact]
+    public void Песня_Spotify_сверяется_с_заголовком_окна()
+    {
+        var spotify = new SpotifyTitle();
+        Assert.Equal(("лбтд", "кис-кис", false), spotify.Check("лбтд", "кис-кис", "кис-кис - лбтд"));
+        Assert.Equal(("NIGHTLIFE", "Дора", true), spotify.Check("лбтд", "кис-кис", "Дора - NIGHTLIFE")); // Windows отстала
+        Assert.Equal(("NIGHTLIFE", "Дора", true), spotify.Check("лбтд", "кис-кис", "Spotify Premium")); // пауза
+        Assert.Equal(("NIGHTLIFE", "Дора", false), spotify.Check("NIGHTLIFE", "Дора", "Дора - NIGHTLIFE"));
+        Assert.Equal(("лбтд", "кис-кис", false), spotify.Check("лбтд", "кис-кис", "Spotify Premium")); // старая ошибка забыта
+        Assert.Equal(("Папик", "Дора", false), spotify.Check("Папик", "Дора", "Дора, Yanix - Папик")); // исполнители записаны полнее
+        Assert.Equal(("Up - Down", "Кто", false), spotify.Check("Up - Down", "Кто", "Кто - Up - Down"));
+        Assert.Equal(("лбтд", "кис-кис", false), spotify.Check("лбтд", "кис-кис", null)); // окна нет
+    }
+
+    /// <summary>Источник песен, который отвечает тем, что ему велели.</summary>
+    private sealed class FakePlayer : IMediaSource
+    {
+        public volatile MediaTrack? Now;
+        public int Covers;
+
+        public MediaTrack? Read() => Now;
+
+        public IconImage? ReadCover(int size)
+        {
+            Interlocked.Increment(ref Covers);
+            return new IconImage(1, 1, [1, 2, 3, 255]);
+        }
+
+        public void TogglePlay() { }
+
+        public void Next() { }
+
+        public void Previous() { }
+
+        public void Seek(TimeSpan position) { }
+
+        public void Dispose() { }
+    }
+
+    [Fact]
+    public void Пока_Windows_отстаёт_чужой_обложки_у_песни_нет() => RunSta(() =>
+    {
+        using var stage = new Stage(this, new AppSettings());
+        var player = new FakePlayer { Now = Track() with { Title = "Первая" } };
+        Action? tell = null;
+        using var media = new MediaModel(stage.Shell.Host) { Connect = changed => { tell = changed; return player; } };
+        media.Enable(true);
+        Wait(() => media is { Track.Title: "Первая", Cover: not null });
+
+        player.Now = Track() with { Title = "Вторая", IsFixed = true };
+        tell!();
+        Wait(() => media is { Track.Title: "Вторая", Cover: null });
+        Assert.Equal(1, player.Covers);
+
+        player.Now = Track() with { Title = "Вторая" }; // событие не пришло: программа переспрашивает сама
+        Wait(() => media is { Track.IsFixed: false, Cover: not null });
+        Assert.Equal(2, player.Covers);
+
+        void Wait(Func<bool> ready) => stage.Pump(() =>
+        {
+            stage.Shell.Host.RunTimers();
+            return ready();
+        });
+    });
+
+    [Fact]
+    public void Если_связь_пропала_текст_спрашивают_ещё_раз() => RunSta(() =>
+    {
+        using var stage = new Stage(this, new AppSettings());
+        var asked = 0;
+        stage.Shell.Lyrics.RetryAfter = 0.3;
+        stage.Shell.Lyrics.Store = new LyricsStore(Path.Combine(_folder, "связь"), _ => Interlocked.Increment(ref asked) == 1
+            ? throw new System.Net.Http.HttpRequestException("нет сети") : """{"syncedLyrics":"[00:01.00]Да"}""");
+        stage.Shell.Media.SetSample(Track(), null);
+        stage.Pump(() =>
+        {
+            stage.Shell.Host.RunTimers();
+            return stage.Shell.Lyrics.Lines.Count == 1;
+        });
+        Assert.Equal(2, asked);
+    });
+
+    [Fact]
     public void Видео_из_браузера_в_поиск_текста_не_уходит() => RunSta(() =>
     {
         using var stage = new Stage(this, new AppSettings());

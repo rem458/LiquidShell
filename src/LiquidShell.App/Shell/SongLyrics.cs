@@ -20,14 +20,24 @@ internal sealed class LyricsStore(string folder, Func<string, string?> get)
     private static readonly HttpClient Client = CreateClient();
     private static readonly TimeSpan AskAgain = TimeSpan.FromDays(7);
 
+    /// <summary>Пометка «такого текста пока нет». До версии 2.5.1 её заменял пустой файл: тогда искали хуже, поэтому он не считается.</summary>
+    private const string Nothing = "-";
+
+    /// <summary>Spotify обрезает тишину и переходы, и песня у него бывает короче на несколько секунд.</summary>
+    private const double Tolerance = 9;
+
     /// <returns>Текст с метками; null, если его нет или нет связи.</returns>
-    public string? Find(string title, string artist, string album, int seconds)
+    public string? Find(string title, string artist, string album, int seconds) => Look(title, artist, album, seconds).Text;
+
+    /// <returns>Текст с метками и признак того, что спросить не удалось.</returns>
+    public (string? Text, bool IsOffline) Look(string title, string artist, string album, int seconds)
     {
         var name = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{title}\n{artist}\n{seconds}")))[..32];
         var path = Path.Combine(folder, name + ".lrc");
-        if (File.Exists(path) && File.ReadAllText(path) is var known && (known.Length > 0 || DateTime.UtcNow - File.GetLastWriteTimeUtc(path) < AskAgain))
+        if (File.Exists(path) && File.ReadAllText(path) is var known && known.Length > 0
+            && (known != Nothing || DateTime.UtcNow - File.GetLastWriteTimeUtc(path) < AskAgain))
         {
-            return known.Length > 0 ? known : null;
+            return (known == Nothing ? null : known, false);
         }
 
         string? text;
@@ -37,12 +47,12 @@ internal sealed class LyricsStore(string folder, Func<string, string?> get)
         }
         catch (Exception error) when (error is HttpRequestException or TaskCanceledException or JsonException)
         {
-            return null; // нет связи: спросим в другой раз
+            return (null, true);
         }
 
         Directory.CreateDirectory(folder);
-        AtomicFile.WriteAllText(path, text ?? ""); // пустой файл: такого текста пока нет
-        return text;
+        AtomicFile.WriteAllText(path, text ?? Nothing);
+        return (text, false);
     }
 
     private string? Ask(string title, string artist, string album, int seconds)
@@ -58,16 +68,32 @@ internal sealed class LyricsStore(string folder, Func<string, string?> get)
             }
         }
 
-        // Альбом часто назван иначе, а длина отличается на пару секунд
-        if (get($"https://lrclib.net/api/search?{song}") is not { } found)
+        // Альбом часто назван иначе, длина отличается, а в названии бывают приписки
+        if (Search(title, artist, seconds) is { } similar)
+        {
+            return similar;
+        }
+
+        var (plain, first) = (SongName.Plain(title), SongName.FirstArtist(artist));
+        return plain == title && first == artist ? null : Search(plain, first, seconds);
+    }
+
+    /// <summary>Из найденных берёт текст песни, ближайшей по длине.</summary>
+    private string? Search(string title, string artist, int seconds)
+    {
+        if (get($"https://lrclib.net/api/search?track_name={Uri.EscapeDataString(title)}&artist_name={Uri.EscapeDataString(artist)}") is not { } found)
         {
             return null;
         }
 
         using var list = JsonDocument.Parse(found);
         return list.RootElement.EnumerateArray()
-            .Where(item => item.TryGetProperty("duration", out var length) && length.ValueKind == JsonValueKind.Number && Math.Abs(length.GetDouble() - seconds) <= 3)
-            .Select(Synced).FirstOrDefault(text => text is not null);
+            .Select(item => (Text: Synced(item), Gap: Gap(item)))
+            .Where(item => item.Text is not null && item.Gap <= Tolerance)
+            .OrderBy(item => item.Gap).FirstOrDefault().Text;
+
+        double Gap(JsonElement item) =>
+            item.TryGetProperty("duration", out var length) && length.ValueKind == JsonValueKind.Number ? Math.Abs(length.GetDouble() - seconds) : double.MaxValue;
     }
 
     private static string? Synced(JsonElement song) =>
@@ -101,6 +127,8 @@ internal sealed class SongLyrics
 
     private readonly ShellController _shell;
     private readonly ShellTimer _delay;
+    private ShellTimer? _again;
+    private int _tries;
     private (string Title, string Artist, int Seconds)? _song;
     private string _album = "";
 
@@ -117,6 +145,9 @@ internal sealed class SongLyrics
     }
 
     internal LyricsStore? Store { get; set; }
+
+    /// <summary>Через сколько секунд переспросить: связь могла пропасть на время, например пока подключается VPN.</summary>
+    internal double RetryAfter { get; set; } = 12;
 
     /// <summary>Строки с временем; пусто, если текста нет.</summary>
     public IReadOnlyList<LyricLine> Lines { get; private set; } = [];
@@ -138,6 +169,8 @@ internal sealed class SongLyrics
 
         (_song, _album) = (song, _shell.Media.Track?.Album ?? "");
         Set([]);
+        _tries = 0;
+        StopRetry();
         _delay.Restart();
         _delay.Enabled = song is not null && Store is not null;
     }
@@ -159,18 +192,34 @@ internal sealed class SongLyrics
     private void Load()
     {
         _delay.Enabled = false;
+        StopRetry();
         if (_song is not { } song || Store is not { } store)
         {
             return;
         }
 
         var album = _album;
-        _shell.Host.Background(() => Lyrics.Parse(store.Find(song.Title, song.Artist, album, song.Seconds)), lines =>
+        _shell.Host.Background(() => store.Look(song.Title, song.Artist, album, song.Seconds), found =>
         {
-            if (_song == song)
+            if (_song != song)
             {
-                Set(lines);
+                return;
+            }
+
+            Set(Lyrics.Parse(found.Text));
+            if (found.IsOffline && ++_tries < 4)
+            {
+                _again ??= _shell.Host.Every(RetryAfter, Load);
+                _again.Restart();
             }
         });
+    }
+
+    private void StopRetry()
+    {
+        if (_again is { } again)
+        {
+            again.Enabled = false;
+        }
     }
 }

@@ -13,13 +13,17 @@ internal sealed class MediaModel(ShellHost host) : IDisposable
     private const int Attempts = 5;
     private static readonly TimeSpan PausedVisible = TimeSpan.FromMinutes(3);
 
-    private MediaWatcher? _watcher;
+    private IMediaSource? _watcher;
     private DateTime _lastPlayed;
     private bool _enabled;
     private bool _reading;
     private bool _again;
     private int _failures;
     private ShellTimer? _retry;
+    private ShellTimer? _recheck;
+
+    /// <summary>Открывает источник песен; вызывается в фоне.</summary>
+    internal Func<Action, IMediaSource> Connect { get; set; } = changed => new MediaWatcher(changed);
 
     public MediaTrack? Track { get; private set; }
 
@@ -45,7 +49,7 @@ internal sealed class MediaModel(ShellHost host) : IDisposable
             return;
         }
 
-        host.Background(() => new MediaWatcher(() => host.Post(Refresh)), watcher =>
+        host.Background(() => Connect(() => host.Post(Refresh)), watcher =>
         {
             if (!_enabled || _watcher is not null)
             {
@@ -88,7 +92,7 @@ internal sealed class MediaModel(ShellHost host) : IDisposable
         Set(track, cover);
     }
 
-    private void Run(Action<MediaWatcher> action)
+    private void Run(Action<IMediaSource> action)
     {
         if (_watcher is { } watcher)
         {
@@ -126,7 +130,7 @@ internal sealed class MediaModel(ShellHost host) : IDisposable
                 }
 
                 var isSame = track is not null && cover is not null && track.Title == known?.Title && track.Artist == known.Artist;
-                var picture = isSame || track is null ? null : watcher.ReadCover(CoverSize);
+                var picture = isSame || track is null or { IsFixed: true } ? null : watcher.ReadCover(CoverSize);
                 return (Failed: false, track, isSame ? cover : picture is null ? null : new Pixels(picture.Width, picture.Height, picture.Pixels));
             },
             result =>
@@ -146,6 +150,13 @@ internal sealed class MediaModel(ShellHost host) : IDisposable
                 }
 
                 _failures = 0;
+                if (result.track?.IsFixed == true)
+                {
+                    // Windows ещё не знает новую песню: дожидаемся обложки
+                    _recheck ??= host.Every(1.5, Recheck);
+                    _recheck.Restart();
+                }
+
                 Set(result.track, result.Item3);
             },
             Finish);
@@ -164,6 +175,12 @@ internal sealed class MediaModel(ShellHost host) : IDisposable
     private void Retry()
     {
         _retry!.Enabled = false;
+        Refresh();
+    }
+
+    private void Recheck()
+    {
+        _recheck!.Enabled = false;
         Refresh();
     }
 

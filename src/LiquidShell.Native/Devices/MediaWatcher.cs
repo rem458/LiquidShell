@@ -1,4 +1,6 @@
+using LiquidShell.Core.Media;
 using LiquidShell.Native.Shell;
+using LiquidShell.Native.Windows;
 using Windows.Media.Control;
 
 namespace LiquidShell.Native.Devices;
@@ -14,6 +16,9 @@ public sealed record MediaTrack(
     /// <summary>Программа, которая играет: имя файла или идентификатор приложения.</summary>
     public string Source { get; init; } = "";
 
+    /// <summary>Название взято из окна программы: Windows пока знает прежнюю песню, и обложка у неё тоже прежняя.</summary>
+    public bool IsFixed { get; init; }
+
     /// <summary>Место прямо сейчас: проигрыватели сообщают его редко.</summary>
     public TimeSpan CurrentPosition
     {
@@ -25,16 +30,35 @@ public sealed record MediaTrack(
     }
 }
 
+/// <summary>Откуда берётся песня. Тесты подставляют своё.</summary>
+public interface IMediaSource : IDisposable
+{
+    MediaTrack? Read();
+
+    /// <summary>Обложка или null.</summary>
+    IconImage? ReadCover(int size);
+
+    void TogglePlay();
+
+    void Next();
+
+    void Previous();
+
+    void Seek(TimeSpan position);
+}
+
 /// <summary>
 /// Следит за проигрывателями по событиям Windows, без постоянного опроса.
 /// Все методы медленные, вызывать в фоне.
 /// </summary>
-public sealed class MediaWatcher : IDisposable
+public sealed class MediaWatcher : IMediaSource
 {
     private readonly Action _changed;
     private readonly Lock _gate = new();
     private readonly GlobalSystemMediaTransportControlsSessionManager _manager;
     private GlobalSystemMediaTransportControlsSession? _session;
+    private readonly SpotifyTitle _spotify = new();
+    private nint _spotifyWindow;
     private bool _disposed;
 
     /// <param name="changed">Сменилась песня, проигрыватель или пауза. Вызывается в чужом потоке.</param>
@@ -65,17 +89,44 @@ public sealed class MediaWatcher : IDisposable
             throw new InvalidOperationException("проигрыватель меняет песню");
         }
 
+        var (title, artist, isFixed) = (properties.Title.Trim(), properties.Artist?.Trim() ?? "", false);
+        if (session.SourceAppUserModelId?.Contains("Spotify", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            (title, artist, isFixed) = _spotify.Check(title, artist, ReadSpotifyWindow());
+        }
+
         return new MediaTrack(
-            properties.Title.Trim(), properties.Artist?.Trim() ?? "",
+            title, artist,
             playback.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing,
             timeline.Position - timeline.StartTime, timeline.EndTime - timeline.StartTime, timeline.LastUpdatedTime,
             controls.IsPlaybackPositionEnabled)
         {
-            Album = properties.AlbumTitle?.Trim() ?? "", Source = session.SourceAppUserModelId ?? "",
+            Album = isFixed ? "" : properties.AlbumTitle?.Trim() ?? "", IsFixed = isFixed, Source = session.SourceAppUserModelId ?? "",
         };
     }
 
-    /// <summary>Обложка или null.</summary>
+    /// <summary>Заголовок окна с песней; у свёрнутого и спрятанного в трей Spotify он тоже меняется.</summary>
+    private string? ReadSpotifyWindow()
+    {
+        if (_spotifyWindow != 0 && IsSpotify(_spotifyWindow) && WindowActions.Title(_spotifyWindow) is var known && SpotifyTitle.IsSong(known))
+        {
+            return known;
+        }
+
+        foreach (var window in WindowInspector.TopLevelWindows())
+        {
+            if (WindowActions.Title(window) is var title && SpotifyTitle.IsSong(title) && IsSpotify(window))
+            {
+                _spotifyWindow = window;
+                return title;
+            }
+        }
+
+        return null;
+
+        static bool IsSpotify(nint window) => string.Equals(WindowInspector.ProcessName(window), "Spotify.exe", StringComparison.OrdinalIgnoreCase);
+    }
+
     public IconImage? ReadCover(int size)
     {
         if (_session?.TryGetMediaPropertiesAsync().AsTask().GetAwaiter().GetResult()?.Thumbnail is not { } picture)
